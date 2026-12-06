@@ -175,14 +175,14 @@
         },
         {
           "command": "rich-markdown-diff.showRenderedDiff",
-          "when": "activeWebviewPanelId == 'markdown.preview' || activeCustomEditorId == 'vscode.markdown.preview.editor'"
+          "when": "activeEditor != 'workbench.editors.binaryResourceDiffEditor' && activeEditor != 'workbench.editor.sidebysideEditor' && !activeCustomEditorTextDiff && !activeCustomEditorDiffCanToggleLayout && (activeWebviewPanelId == 'markdown.preview' || activeCustomEditorId == 'vscode.markdown.preview.editor')"
         }
       ],
       "editor/title": [
         {
           "command": "rich-markdown-diff.showRenderedDiff",
           "group": "navigation",
-          "when": "(resourceLangId == markdown && (rich-markdown-diff.canShowRenderedDiff || isInDiffEditor)) || (editorLangId == markdown && rich-markdown-diff.canShowRenderedDiff) || activeWebviewPanelId == 'markdown.preview' || activeCustomEditorId == 'vscode.markdown.preview.editor'"
+          "when": "activeEditor != 'workbench.editors.binaryResourceDiffEditor' && activeEditor != 'workbench.editor.sidebysideEditor' && !activeCustomEditorTextDiff && !activeCustomEditorDiffCanToggleLayout && ((resourceLangId == markdown && (rich-markdown-diff.canShowRenderedDiff || isInDiffEditor)) || (editorLangId == markdown && rich-markdown-diff.canShowRenderedDiff) || activeWebviewPanelId == 'markdown.preview' || activeCustomEditorId == 'vscode.markdown.preview.editor')"
         },
         {
           "command": "rich-markdown-diff.prevChange",

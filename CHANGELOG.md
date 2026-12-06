@@ -17,6 +17,7 @@ All notable changes to **Rich Markdown Diff** will be documented in this file.
 - **Diff Accuracy**: Preserved HTML nesting and word-separating whitespace in diffs, improved table diffs (headerless tables, mismatched columns, case-insensitive tags), and refined Mermaid element-level diffs.
 - **Marp & Frontmatter**: Prevented script injection in Marp slides and fixed line offsets in documents with frontmatter.
 - **Conflict Resolver & Clipboard**: Improved conflict marker parsing and fixed webview message handling in clipboard comparisons.
+- **Two-File Diffs**: The Show Markdown Diff button now renders a diff of two files opened side by side (e.g. `code --diff a.md b.md`) instead of reporting that there are no changes. The button is no longer offered in a diff shown in the Markdown preview, where it could only report no changes.
 
 ## [1.6.0] - 2026-09-22
 

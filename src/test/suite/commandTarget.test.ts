@@ -30,6 +30,7 @@ import * as vscode from "vscode";
 import {
   __test__,
   getActiveDiffTabUriPair,
+  getFilePairComparison,
   getActiveRevisionComparison,
   getCommandTarget,
   getRevisionComparison,
@@ -146,6 +147,40 @@ describe("Command Target Parsing", () => {
 
     const normalized = __test__.toFileBackedUri(gitUri);
     assert.strictEqual(normalized.toString(), fileUri.toString());
+  });
+});
+
+describe("File Pair Comparison Detection", () => {
+  const fileUri = vscode.Uri.file("/repo/docs/example.md");
+  const otherUri = vscode.Uri.file("/repo/docs/other.md");
+
+  it("should detect a comparison between two different files", () => {
+    const comparison = getFilePairComparison(fileUri, otherUri);
+
+    assert.ok(comparison, "Expected a file pair comparison");
+    assert.strictEqual(comparison?.originalUri.toString(), fileUri.toString());
+    assert.strictEqual(comparison?.modifiedUri.toString(), otherUri.toString());
+  });
+
+  it("should ignore a file compared with itself", () => {
+    assert.strictEqual(getFilePairComparison(fileUri, fileUri), undefined);
+  });
+
+  it("should ignore comparisons involving a non-file side", () => {
+    const gitUri = fileUri.with({
+      scheme: "git",
+      query: JSON.stringify({ path: fileUri.fsPath, ref: "HEAD" }),
+    });
+    assert.strictEqual(getFilePairComparison(gitUri, otherUri), undefined);
+    assert.strictEqual(
+      getFilePairComparison(fileUri, vscode.Uri.parse("untitled:Untitled-1")),
+      undefined,
+    );
+  });
+
+  it("should ignore comparisons with a missing side", () => {
+    assert.strictEqual(getFilePairComparison(fileUri, undefined), undefined);
+    assert.strictEqual(getFilePairComparison(undefined, otherUri), undefined);
   });
 });
 
