@@ -1987,6 +1987,24 @@ title: "Doc 1"
     assert.ok(html.includes("toggleFold();"));
   });
 
+  it("should flag only double-click openSource messages so doubleClickAction does not affect other open actions", () => {
+    const html = provider.getWebviewContent(
+      "<p>Diff</p>", "", "", "", "", "Original", "Modified", "", {},
+    );
+
+    const flagged = html.match(/doubleClick: true/g) ?? [];
+    assert.strictEqual(
+      flagged.length,
+      2,
+      "dblclick handler (plain and post-Quick-Edit) should flag its messages",
+    );
+    const openInEditor = /command: 'openSource',\s*side: 'modified',\s*line: lineStart\s*\}\)/;
+    assert.ok(
+      openInEditor.test(html),
+      "the Open in Editor button must keep opening the source unconditionally",
+    );
+  });
+
   it("should not slice through container elements like blockquote in splitBySections", () => {
     const html = "<blockquote><h1>Heading inside quote</h1><p>Text</p></blockquote>";
     const sections = splitBySections(html);

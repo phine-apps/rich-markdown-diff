@@ -18,5 +18,8 @@
   "rich-markdown-diff.insertedColor.description": "追加された差分要素のカスタム背景色（例: #e6ffec または rgba(46,160,67,0.15)）。",
   "rich-markdown-diff.deletedColor.description": "削除された差分要素のカスタム背景色（例: #ffeef0 または rgba(248,81,73,0.15)）。",
   "rich-markdown-diff.defaultViewMode.description": "差分パネルを開いた際のデフォルトレイアウト表示モード（side-by-side または inline）。",
-  "rich-markdown-diff.defaultFoldUnchanged.description": "差分パネルを開いた際にデフォルトで変更のないブロックを折りたたむかどうか。"
+  "rich-markdown-diff.defaultFoldUnchanged.description": "差分パネルを開いた際にデフォルトで変更のないブロックを折りたたむかどうか。",
+  "rich-markdown-diff.doubleClickAction.description": "レンダリングされた差分をダブルクリックしたときに開く対象。",
+  "rich-markdown-diff.doubleClickAction.openSource": "クリックした側のファイルを、クリックしたブロックの位置で開きます。",
+  "rich-markdown-diff.doubleClickAction.openModifiedBeside": "どちらのペインからでも、変更後のファイルをテキストエディタとして差分の横に開きます。workbench.editorAssociations で Markdown がプレビューに関連付けられていてもテキストで開くため、コメントスレッドなどのエディタ機能を差分と並べて使えます。"
 }
