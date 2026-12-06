@@ -36,9 +36,11 @@ import {
   CommandTarget,
   ComparisonUriPair,
   getActiveDiffTabUriPair,
+  getActiveFilePairComparison,
   getActiveRevisionComparison,
   getCommandTarget,
   getFileUriFromCommandArg,
+  getFilePairComparison,
   getRevisionComparison,
   refersToSameFile,
   toFileBackedUri,
@@ -608,10 +610,17 @@ async function updateRenderedDiffContext(
   // active diff tab so the editor context menu offers the command too, matching
   // the title bar button that the diff editor already shows. The markdown check
   // stops a non-markdown diff in another editor group from enabling the key.
+  // A diff of two Markdown files on disk (`code --diff a.md b.md`) is just as
+  // renderable and invisible to the git-based comparison below, so it enables
+  // the key the same way.
   const activeRevision = getActiveRevisionComparison();
+  const activeFilePair = getActiveFilePairComparison();
   if (
-    activeRevision &&
-    isMarkdownPath(toFileBackedUri(activeRevision.modifiedUri).fsPath)
+    (activeRevision &&
+      isMarkdownPath(toFileBackedUri(activeRevision.modifiedUri).fsPath)) ||
+    (activeFilePair &&
+      isMarkdownPath(activeFilePair.originalUri.fsPath) &&
+      isMarkdownPath(activeFilePair.modifiedUri.fsPath))
   ) {
     activeEditorRepositorySubscription?.dispose();
     activeEditorRepositorySubscription = undefined;
@@ -992,6 +1001,22 @@ export function attachDiffWebviewMessageHandler(
       return;
     }
 
+    // Only a double-click honors `doubleClickAction`; wikilinks/embeds and the
+    // explicit "Open in Editor" button always open their own target.
+    if (
+      message.doubleClick === true &&
+      !message.page &&
+      vscode.workspace
+        .getConfiguration("rich-markdown-diff")
+        .get<string>("doubleClickAction", "openSource") === "openModifiedBeside"
+    ) {
+      const modifiedUri = currentState.modifiedUri ?? currentState.fallbackSourceUri;
+      if (modifiedUri) {
+        await openModifiedBeside(modifiedUri, message.line);
+        return;
+      }
+    }
+
     const uriToOpen =
       message.side === "original"
         ? currentState.originalUri
@@ -1081,6 +1106,46 @@ export function attachDiffWebviewMessageHandler(
       }
     }
   });
+}
+
+/**
+ * Opens the modified file as a text editor in the group beside the rendered
+ * diff, with the cursor on the double-clicked block's line. It uses the default
+ * text editor even where `workbench.editorAssociations` maps Markdown to a
+ * custom editor (e.g. the Markdown preview), so text-editor features such as
+ * comment threads stay available while the rendered diff remains open.
+ *
+ * @param uri - The modified file to open.
+ * @param line - Zero-based line to reveal; ignored unless a non-negative integer.
+ */
+async function openModifiedBeside(uri: vscode.Uri, line: unknown) {
+  const options: vscode.TextDocumentShowOptions = {
+    viewColumn: vscode.ViewColumn.Beside,
+    preview: false,
+  };
+  if (typeof line === "number" && Number.isInteger(line) && line >= 0) {
+    const position = new vscode.Position(line, 0);
+    options.selection = new vscode.Range(position, position);
+  }
+  try {
+    await vscode.commands.executeCommand(
+      "vscode.openWith",
+      uri,
+      "default",
+      options,
+    );
+    const editor = vscode.window.activeTextEditor;
+    if (editor && options.selection) {
+      editor.revealRange(
+        options.selection,
+        vscode.TextEditorRevealType.InCenter,
+      );
+    }
+  } catch (error) {
+    vscode.window.showErrorMessage(
+      l10n.t("Could not open file: {0}", String(error)),
+    );
+  }
 }
 
 async function bindDiffPanel(
@@ -1754,6 +1819,15 @@ export function activate(context: vscode.ExtensionContext) {
       return;
     }
 
+    // A diff of two files on disk names no git ref, so git status would call
+    // the modified file unchanged. Render the two files the focused diff tab
+    // shows instead.
+    const filePair = resolveFilePairComparison(targetUri);
+    if (filePair) {
+      await showTwoFilesDiff(filePair.originalUri, filePair.modifiedUri, context);
+      return;
+    }
+
     const initialComparison = await resolveSingleFileComparison(
       targetUri,
       comparisonHint,
@@ -1908,6 +1982,44 @@ function resolveRevisionComparison(
   }
 
   return getRevisionComparison(activePair.originalUri, activePair.modifiedUri);
+}
+
+/**
+ * Finds a comparison of two Markdown files on disk for this invocation.
+ *
+ * Only the focused diff tab can supply it: the editor title bar passes the
+ * command just the active resource. The tab must show the file the command is
+ * acting on on either side, and both of its sides must be Markdown.
+ *
+ * @param targetUri - The file the command is acting on.
+ * @returns The two files to render, or undefined when the working tree and
+ *   index modes should handle the invocation.
+ */
+function resolveFilePairComparison(
+  targetUri: vscode.Uri,
+): ComparisonUriPair | undefined {
+  const activePair = getActiveDiffTabUriPair();
+
+  // Unlike a revision diff, neither side of a two-file diff is the primary
+  // one, so the command may be invoked from the original or modified editor.
+  if (
+    !activePair ||
+    !(
+      refersToSameFile(activePair.modifiedUri, targetUri) ||
+      refersToSameFile(activePair.originalUri, targetUri)
+    )
+  ) {
+    return undefined;
+  }
+
+  const filePair = getFilePairComparison(
+    activePair.originalUri,
+    activePair.modifiedUri,
+  );
+
+  return filePair && isMarkdownPath(filePair.originalUri.fsPath)
+    ? filePair
+    : undefined;
 }
 
 /**
