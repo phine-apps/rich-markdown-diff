@@ -4,7 +4,7 @@
   "publisher": "phine-apps",
   "displayName": "Rich Markdown Diff",
   "description": "Professional visual Markdown diff with Math, Mermaid, and Git integration for better document reviews.",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "icon": "images/icon.png",
   "author": "phine-apps",
   "license": "MIT",
@@ -15,7 +15,7 @@
   "bugs": {
     "url": "https://github.com/phine-apps/rich-markdown-diff/issues"
   },
-  "homepage": "https://github.com/phine-apps/rich-markdown-diff#readme",
+  "homepage": "https://phine-apps.github.io/",
   "keywords": [
     "markdown",
     "diff",
@@ -175,14 +175,14 @@
         },
         {
           "command": "rich-markdown-diff.showRenderedDiff",
-          "when": "activeWebviewPanelId == 'markdown.preview' || activeCustomEditorId == 'vscode.markdown.preview.editor'"
+          "when": "activeEditor != 'workbench.editors.binaryResourceDiffEditor' && activeEditor != 'workbench.editor.sidebysideEditor' && !activeCustomEditorTextDiff && !activeCustomEditorDiffCanToggleLayout && (activeWebviewPanelId == 'markdown.preview' || activeCustomEditorId == 'vscode.markdown.preview.editor')"
         }
       ],
       "editor/title": [
         {
           "command": "rich-markdown-diff.showRenderedDiff",
           "group": "navigation",
-          "when": "(resourceLangId == markdown && (rich-markdown-diff.canShowRenderedDiff || isInDiffEditor)) || (editorLangId == markdown && rich-markdown-diff.canShowRenderedDiff) || activeWebviewPanelId == 'markdown.preview' || activeCustomEditorId == 'vscode.markdown.preview.editor'"
+          "when": "activeEditor != 'workbench.editors.binaryResourceDiffEditor' && activeEditor != 'workbench.editor.sidebysideEditor' && !activeCustomEditorTextDiff && !activeCustomEditorDiffCanToggleLayout && ((resourceLangId == markdown && (rich-markdown-diff.canShowRenderedDiff || isInDiffEditor)) || (editorLangId == markdown && rich-markdown-diff.canShowRenderedDiff) || activeWebviewPanelId == 'markdown.preview' || activeCustomEditorId == 'vscode.markdown.preview.editor')"
         },
         {
           "command": "rich-markdown-diff.prevChange",
@@ -300,6 +300,19 @@
           "type": "boolean",
           "default": false,
           "description": "%rich-markdown-diff.defaultFoldUnchanged.description%"
+        },
+        "rich-markdown-diff.doubleClickAction": {
+          "type": "string",
+          "enum": [
+            "openSource",
+            "openModifiedBeside"
+          ],
+          "enumDescriptions": [
+            "%rich-markdown-diff.doubleClickAction.openSource%",
+            "%rich-markdown-diff.doubleClickAction.openModifiedBeside%"
+          ],
+          "default": "openSource",
+          "description": "%rich-markdown-diff.doubleClickAction.description%"
         }
       }
     },

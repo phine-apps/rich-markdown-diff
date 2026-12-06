@@ -351,6 +351,51 @@ export function getActiveRevisionComparison(): ComparisonUriPair | undefined {
   return getRevisionComparison(pair.originalUri, pair.modifiedUri);
 }
 
+/**
+ * Detects a comparison between two different files on disk, such as the diff
+ * `code --diff a.md b.md` opens. Neither side names a git revision, so the
+ * working tree and index modes cannot represent it; the two files are
+ * rendered as they are.
+ *
+ * @param originalUri - The left side of the comparison, if known.
+ * @param modifiedUri - The right side of the comparison, if known.
+ * @returns Both sides when they are two distinct `file:` URIs, otherwise
+ *   undefined.
+ */
+export function getFilePairComparison(
+  originalUri: vscode.Uri | undefined,
+  modifiedUri: vscode.Uri | undefined,
+): ComparisonUriPair | undefined {
+  if (
+    !originalUri ||
+    !modifiedUri ||
+    originalUri.scheme !== "file" ||
+    modifiedUri.scheme !== "file" ||
+    refersToSameFile(originalUri, modifiedUri)
+  ) {
+    return undefined;
+  }
+
+  return { originalUri, modifiedUri };
+}
+
+/**
+ * Reports the two-file comparison shown by the diff editor that currently has
+ * focus, if it is one.
+ *
+ * @returns The two files when the active tab diffs two distinct files on
+ *   disk, otherwise undefined.
+ */
+export function getActiveFilePairComparison(): ComparisonUriPair | undefined {
+  const pair = getActiveDiffTabUriPair();
+
+  if (!pair) {
+    return undefined;
+  }
+
+  return getFilePairComparison(pair.originalUri, pair.modifiedUri);
+}
+
 export const __test__ = {
   extractComparisonUris,
   inferComparisonHint,
