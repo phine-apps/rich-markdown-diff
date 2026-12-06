@@ -3999,6 +3999,7 @@ export function getWebviewContent(
                         command: 'openSource',
                         side: 'modified',
                         line: lineToOpen,
+                        doubleClick: true,
                     });
                 }
                 return;
@@ -4019,7 +4020,8 @@ export function getWebviewContent(
             vscode.postMessage({ 
                 command: 'openSource',
                 side: side,
-                line: lineStart
+                line: lineStart,
+                doubleClick: true
             });
         });
 

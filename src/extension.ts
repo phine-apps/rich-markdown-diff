@@ -992,6 +992,22 @@ export function attachDiffWebviewMessageHandler(
       return;
     }
 
+    // Only a double-click honors `doubleClickAction`; wikilinks/embeds and the
+    // explicit "Open in Editor" button always open their own target.
+    if (
+      message.doubleClick === true &&
+      !message.page &&
+      vscode.workspace
+        .getConfiguration("rich-markdown-diff")
+        .get<string>("doubleClickAction", "openSource") === "openModifiedBeside"
+    ) {
+      const modifiedUri = currentState.modifiedUri ?? currentState.fallbackSourceUri;
+      if (modifiedUri) {
+        await openModifiedBeside(modifiedUri, message.line);
+        return;
+      }
+    }
+
     const uriToOpen =
       message.side === "original"
         ? currentState.originalUri
@@ -1081,6 +1097,46 @@ export function attachDiffWebviewMessageHandler(
       }
     }
   });
+}
+
+/**
+ * Opens the modified file as a text editor in the group beside the rendered
+ * diff, with the cursor on the double-clicked block's line. It uses the default
+ * text editor even where `workbench.editorAssociations` maps Markdown to a
+ * custom editor (e.g. the Markdown preview), so text-editor features such as
+ * comment threads stay available while the rendered diff remains open.
+ *
+ * @param uri - The modified file to open.
+ * @param line - Zero-based line to reveal; ignored unless a non-negative integer.
+ */
+async function openModifiedBeside(uri: vscode.Uri, line: unknown) {
+  const options: vscode.TextDocumentShowOptions = {
+    viewColumn: vscode.ViewColumn.Beside,
+    preview: false,
+  };
+  if (typeof line === "number" && Number.isInteger(line) && line >= 0) {
+    const position = new vscode.Position(line, 0);
+    options.selection = new vscode.Range(position, position);
+  }
+  try {
+    await vscode.commands.executeCommand(
+      "vscode.openWith",
+      uri,
+      "default",
+      options,
+    );
+    const editor = vscode.window.activeTextEditor;
+    if (editor && options.selection) {
+      editor.revealRange(
+        options.selection,
+        vscode.TextEditorRevealType.InCenter,
+      );
+    }
+  } catch (error) {
+    vscode.window.showErrorMessage(
+      l10n.t("Could not open file: {0}", String(error)),
+    );
+  }
 }
 
 async function bindDiffPanel(

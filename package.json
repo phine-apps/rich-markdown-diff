@@ -4,7 +4,7 @@
   "publisher": "phine-apps",
   "displayName": "Rich Markdown Diff",
   "description": "Professional visual Markdown diff with Math, Mermaid, and Git integration for better document reviews.",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "icon": "images/icon.png",
   "author": "phine-apps",
   "license": "MIT",
@@ -300,6 +300,19 @@
           "type": "boolean",
           "default": false,
           "description": "%rich-markdown-diff.defaultFoldUnchanged.description%"
+        },
+        "rich-markdown-diff.doubleClickAction": {
+          "type": "string",
+          "enum": [
+            "openSource",
+            "openModifiedBeside"
+          ],
+          "enumDescriptions": [
+            "%rich-markdown-diff.doubleClickAction.openSource%",
+            "%rich-markdown-diff.doubleClickAction.openModifiedBeside%"
+          ],
+          "default": "openSource",
+          "description": "%rich-markdown-diff.doubleClickAction.description%"
         }
       }
     },

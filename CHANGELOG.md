@@ -2,6 +2,22 @@
 
 All notable changes to **Rich Markdown Diff** will be documented in this file.
 
+## [1.7.0] - 2026-12-06
+
+### Improved in 1.7.0
+
+- **Double-Click Action**: New `rich-markdown-diff.doubleClickAction` setting. Choose `openModifiedBeside` to open the modified file as a text editor beside the diff, even if Markdown is associated with the preview editor, so comment threads and other editor features sit next to the rendered diff.
+- **Scroll Sync**: Side-by-side panes now stay aligned using shared top-level block anchors, so long documents with large insertions or deletions scroll in step.
+- **Safe Link Navigation**: Links in the diff view now open safely, and Quick Edit no longer conflicts with double-click.
+- **Live Refresh**: The diff view now follows edits saved to disk and keeps its scroll position and view state across refreshes.
+- **Security & Hardening**: Further hardened Marp, Mermaid, MDX, HTML export, and CSS sanitization against malicious input, and improved performance on large documents.
+
+### Fixed in 1.7.0
+
+- **Diff Accuracy**: Preserved HTML nesting and word-separating whitespace in diffs, improved table diffs (headerless tables, mismatched columns, case-insensitive tags), and refined Mermaid element-level diffs.
+- **Marp & Frontmatter**: Prevented script injection in Marp slides and fixed line offsets in documents with frontmatter.
+- **Conflict Resolver & Clipboard**: Improved conflict marker parsing and fixed webview message handling in clipboard comparisons.
+
 ## [1.6.0] - 2026-09-22
 
 ### Added in 1.6.0
