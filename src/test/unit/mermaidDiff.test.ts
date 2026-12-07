@@ -502,5 +502,20 @@ graph TD
     assert.ok(newMermaid.includes("linkStyle 4 stroke:#22c55e"), `Expected added edge at linkStyle 4 in newMermaid, got:\n${newMermaid}`);
     assert.ok(!newMermaid.includes("linkStyle 2"), "Invisible link ~~~ must not be styled when unchanged");
   });
+
+  it("should not append flowchart style lines to non-flowchart diagrams when comparing mixed diagram types (#19)", () => {
+    const flowchartCode = "flowchart TD\n  A[Start] --> B[End]";
+    const sequenceCode = "sequenceDiagram\n  participant Alice\n  Alice->>Bob: Hello";
+
+    const flowToSeq = computeMermaidDiffPair(flowchartCode, sequenceCode);
+    assert.strictEqual(flowToSeq.oldMermaid, flowchartCode);
+    assert.strictEqual(flowToSeq.newMermaid, sequenceCode);
+    assert.ok(!flowToSeq.newMermaid.includes("style "), "sequenceDiagram must not receive flowchart style statements");
+
+    const seqToFlow = computeMermaidDiffPair(sequenceCode, flowchartCode);
+    assert.strictEqual(seqToFlow.oldMermaid, sequenceCode);
+    assert.strictEqual(seqToFlow.newMermaid, flowchartCode);
+    assert.ok(!seqToFlow.oldMermaid.includes("style "), "sequenceDiagram must not receive flowchart style statements");
+  });
 });
 
