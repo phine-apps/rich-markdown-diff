@@ -151,32 +151,66 @@ function parseMdxTag(text: string): MdxTagInfo | null {
   return { tagName, attrsText, isSelfClosing, fullTag };
 }
 
+interface MdxLineBalanceResult {
+  closedAtZero: boolean;
+  closeStart: number;
+  closeEnd: number;
+  endDepth: number;
+}
+
 /**
- * Finds the matching closing tag </tagName> on the same line, respecting
- * nested child tags of the same name and HTML comments.
- * Returns null if no matching closing tag exists on the same line.
+ * Scans a single line for case-sensitive opening and closing MDX tags matching `tagName`,
+ * respecting inline backtick spans, HTML comments, nested tags, and identifier prefixes.
  */
-function findSameLineClosing(
+function scanMdxTagBalanceOnLine(
   text: string,
   startIndex: number,
+  initialDepth: number,
   tagName: string,
-): { closeStart: number; closeEnd: number; innerContent: string } | null {
+): MdxLineBalanceResult {
   const escapedTagName = tagName.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
-  const closeTagRegex = new RegExp(`^<\\/\\s*${escapedTagName}(?:[\\s>]|$)`, "i");
+  const closeTagRegex = new RegExp(`^<\\/\\s*${escapedTagName}(?:\\s[^>]*)?>`);
 
   let i = startIndex;
-  let depth = 1;
+  let depth = initialDepth;
 
   while (i < text.length) {
     if (text[i] === "\n" || text[i] === "\r") {
-      return null;
+      break;
     }
+
+    // Skip balanced inline backtick code spans on the same line
+    if (text[i] === "`") {
+      let tickLen = 1;
+      while (i + tickLen < text.length && text[i + tickLen] === "`") {
+        tickLen++;
+      }
+      const closeTicks = "`".repeat(tickLen);
+      let searchIdx = i + tickLen;
+      let matchedClose = -1;
+      while (searchIdx < text.length && text[searchIdx] !== "\n" && text[searchIdx] !== "\r") {
+        const found = text.indexOf(closeTicks, searchIdx);
+        if (found === -1) {
+          break;
+        }
+        const beforeOk = found === 0 || text[found - 1] !== "`";
+        const afterOk = found + tickLen >= text.length || text[found + tickLen] !== "`";
+        if (beforeOk && afterOk) {
+          matchedClose = found + tickLen;
+          break;
+        }
+        searchIdx = found + 1;
+      }
+      i = matchedClose !== -1 ? matchedClose : i + tickLen;
+      continue;
+    }
+
     if (text[i] === "<") {
       // 1. Skip HTML comments: <!-- ... -->
       if (text.startsWith("<!--", i)) {
         const endComment = text.indexOf("-->", i + 4);
         if (endComment === -1) {
-          return null;
+          break;
         }
         i = endComment + 3;
         continue;
@@ -184,37 +218,66 @@ function findSameLineClosing(
 
       const rest = text.slice(i);
 
-      // 2. Check for matching closing tag: </tagName ...>
+      // 2. Check for matching case-sensitive closing tag: </TagName ...>
       const closeMatch = rest.match(closeTagRegex);
       if (closeMatch) {
         depth--;
-        const endIdx = rest.indexOf(">");
-        const closeEnd = i + (endIdx !== -1 ? endIdx + 1 : closeMatch[0].length);
+        const closeEnd = i + closeMatch[0].length;
         if (depth === 0) {
           return {
+            closedAtZero: true,
             closeStart: i,
             closeEnd,
-            innerContent: text.slice(startIndex, i),
+            endDepth: 0,
           };
         }
         i = closeEnd;
         continue;
       }
 
-      // 3. Check for nested opening tag of the same name
-      const child = parseMdxTag(rest);
-      if (child && child.tagName.toLowerCase() === tagName.toLowerCase()) {
-        if (!child.isSelfClosing) {
-          depth++;
+      // 3. Check for nested opening tag of the exact same name (ignore generics like Array<Card>)
+      const hasIdentPrefix = i > 0 && /[a-zA-Z0-9_$]/.test(text[i - 1]);
+      if (!hasIdentPrefix) {
+        const child = parseMdxTag(rest);
+        if (child && child.tagName === tagName) {
+          if (!child.isSelfClosing) {
+            depth++;
+          }
+          i += child.fullTag.length;
+          continue;
         }
-        i += child.fullTag.length;
-        continue;
       }
     }
     i++;
   }
 
-  return null;
+  return {
+    closedAtZero: false,
+    closeStart: -1,
+    closeEnd: -1,
+    endDepth: depth,
+  };
+}
+
+/**
+ * Finds the matching closing tag </tagName> on the same line, respecting
+ * nested child tags of the same name, inline backtick spans, and HTML comments.
+ * Returns null if no matching closing tag exists on the same line.
+ */
+function findSameLineClosing(
+  text: string,
+  startIndex: number,
+  tagName: string,
+): { closeStart: number; closeEnd: number; innerContent: string } | null {
+  const result = scanMdxTagBalanceOnLine(text, startIndex, 1, tagName);
+  if (!result.closedAtZero) {
+    return null;
+  }
+  return {
+    closeStart: result.closeStart,
+    closeEnd: result.closeEnd,
+    innerContent: text.slice(startIndex, result.closeStart),
+  };
 }
 
 interface FenceState {
@@ -350,9 +413,8 @@ export default function mdxPlugin(md: MarkdownIt) {
     let depth = 1;
     let fence: FenceState | null = null;
     const closeTag = `</${tagName}>`;
-    const escapedTagName = tagName.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
-    const openTagRegex = new RegExp(`^<${escapedTagName}(?:[\\s/>]|$)`, "i");
-    const closeTagRegex = new RegExp(`^\\s*</${escapedTagName}(?:[\\s>]|$)`, "i");
+    let closeLineBefore = "";
+    let closeLineAfter = "";
 
     while (nextLine < endLine) {
       const nextPos = state.bMarks[nextLine] + state.tShift[nextLine];
@@ -366,25 +428,25 @@ export default function mdxPlugin(md: MarkdownIt) {
         continue;
       }
 
-      if (closeTagRegex.test(nextLineText)) {
-        depth--;
-        if (depth === 0) {
-          break;
-        }
-      } else if (openTagRegex.test(nextLineText)) {
-        // Only increment depth if child tag is NOT self-closing AND not closed on the same line
-        const childTag = parseMdxTag(nextLineText);
-        if (childTag && childTag.tagName.toLowerCase() === tagName.toLowerCase()) {
-          if (!childTag.isSelfClosing) {
-            const childSameLine = findSameLineClosing(nextLineText, childTag.fullTag.length, childTag.tagName);
-            if (!childSameLine) {
-              depth++;
-            }
-          }
-        }
+      const scan = scanMdxTagBalanceOnLine(nextLineText, 0, depth, tagName);
+      depth = scan.endDepth;
+      if (scan.closedAtZero) {
+        closeLineBefore = nextLineText.slice(0, scan.closeStart).trimEnd();
+        closeLineAfter = nextLineText.slice(scan.closeEnd).trim();
+        break;
       }
       nextLine++;
     }
+
+    const pushParagraphLine = (lineNum: number, content: string) => {
+      const pOpen = state.push("paragraph_open", "p", 1);
+      pOpen.map = [lineNum, lineNum + 1];
+      const pInline = state.push("inline", "", 0);
+      pInline.content = content;
+      pInline.children = [];
+      pInline.map = [lineNum, lineNum + 1];
+      state.push("paragraph_close", "p", -1);
+    };
 
     // Recursively parse inner lines as Markdown block tokens
     const oldParentType = state.parentType;
@@ -392,10 +454,18 @@ export default function mdxPlugin(md: MarkdownIt) {
     state.md.block.tokenize(state, startLine + 1, nextLine);
     state.parentType = oldParentType;
 
+    if (closeLineBefore.length > 0) {
+      pushParagraphLine(nextLine, closeLineBefore);
+    }
+
     const tokenClose = state.push("mdx_close", "div", -1);
     tokenClose.markup = closeTag;
     tokenClose.map = [nextLine, nextLine + 1];
     tokenClose.meta = { tagName };
+
+    if (closeLineAfter.length > 0) {
+      pushParagraphLine(nextLine, closeLineAfter);
+    }
 
     state.line = Math.min(nextLine + 1, endLine);
     return true;

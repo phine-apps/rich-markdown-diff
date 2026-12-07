@@ -380,7 +380,16 @@ export function computeMermaidDiffPair(
   const modStroke = "#f59e0b";
   const modText = "#fbbf24";
 
-  if (!isFlowchartMermaid(newCode) && !isFlowchartMermaid(oldCode)) {
+  const oldIsEmpty = oldCode.trim().length === 0;
+  const newIsEmpty = newCode.trim().length === 0;
+  const oldIsFlowchart = isFlowchartMermaid(oldCode);
+  const newIsFlowchart = isFlowchartMermaid(newCode);
+
+  if (
+    (!oldIsFlowchart && !newIsFlowchart) ||
+    (!oldIsEmpty && !oldIsFlowchart) ||
+    (!newIsEmpty && !newIsFlowchart)
+  ) {
     return { oldMermaid: oldCode, newMermaid: newCode };
   }
 

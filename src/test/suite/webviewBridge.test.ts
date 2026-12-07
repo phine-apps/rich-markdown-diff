@@ -145,6 +145,12 @@ describe("Webview Bridge Integration Tests", () => {
             { command: "receiveBlockSource", content: "Line 1\nLine 2" },
         ]);
 
+        postedMessages.length = 0;
+        await listener!({ command: "requestBlockSource", requestId: 42, lineStart: 0, lineEnd: 1 });
+        assert.deepStrictEqual(postedMessages, [
+            { command: "receiveBlockSource", content: "Line 1", requestId: 42 },
+        ]);
+
         await listener!({
             command: "applyEdit",
             lineStart: 1,
