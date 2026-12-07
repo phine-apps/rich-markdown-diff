@@ -315,3 +315,99 @@ export function areHtmlTagsBalanced(html: string): boolean {
   return stack.length === 0;
 }
 
+/**
+ * Quote-aware scan for the closing `>` of an HTML opening tag starting at `start`.
+ */
+export function findOpeningTagEnd(html: string, start: number): number {
+  let j = start;
+  const len = html.length;
+  while (j < len) {
+    const ch = html[j];
+    if (ch === ">") {
+      return j;
+    }
+    if (ch === '"' || ch === "'") {
+      j++;
+      while (j < len && html[j] !== ch) {
+        j++;
+      }
+      if (j >= len) {
+        return -1;
+      }
+    }
+    j++;
+  }
+  return -1;
+}
+
+/**
+ * Extracts `attrs`, `inner`, and `closeStart` for a balanced element spanning `[idx, closeEnd)`
+ * whose opening tag ends at `tagEnd`. Returns `null` for self-closing or malformed elements
+ * that have no closing tag after `tagEnd`.
+ */
+export function extractBalancedInner(
+  html: string,
+  idx: number,
+  tagEnd: number,
+  closeEnd: number,
+  tagNameLength: number,
+): { attrs: string; inner: string; closeStart: number } | null {
+  if (closeEnd <= tagEnd + 1) {
+    return null;
+  }
+  const closeStart = html.lastIndexOf("</", closeEnd - 1);
+  if (closeStart <= tagEnd) {
+    return null;
+  }
+  return {
+    attrs: html.slice(idx + 1 + tagNameLength, tagEnd),
+    inner: html.slice(tagEnd + 1, closeStart),
+    closeStart,
+  };
+}
+
+/**
+ * Returns true if `html` contains any opening tag whose lower-case name is in `tagNames`,
+ * safely skipping HTML comments and quoted attribute values in O(N) time.
+ */
+export function hasOpeningTagInSet(html: string, tagNames: Set<string>): boolean {
+  let i = 0;
+  const len = html.length;
+  while (i < len) {
+    if (html[i] !== "<") {
+      i++;
+      continue;
+    }
+    if (html.startsWith("<!--", i)) {
+      const commentEnd = html.indexOf("-->", i + 4);
+      if (commentEnd === -1) {
+        break;
+      }
+      i = commentEnd + 3;
+      continue;
+    }
+    if (html[i + 1] === "/") {
+      const closeEnd = findOpeningTagEnd(html, i + 2);
+      if (closeEnd === -1) {
+        break;
+      }
+      i = closeEnd + 1;
+      continue;
+    }
+    const m = /^<([a-z][a-z0-9-]*)(?=[\s/>]|$)/i.exec(html.slice(i, i + 100));
+    if (m) {
+      if (tagNames.has(m[1].toLowerCase())) {
+        return true;
+      }
+      const tagEnd = findOpeningTagEnd(html, i + 1 + m[1].length);
+      if (tagEnd === -1) {
+        break;
+      }
+      i = tagEnd + 1;
+      continue;
+    }
+    i++;
+  }
+  return false;
+}
+
