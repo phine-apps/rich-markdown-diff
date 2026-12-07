@@ -321,5 +321,56 @@ Paragraph after cards.`;
     const tipPos = result.html.indexOf("mdx-admonition-tip");
     assert.ok(outerAfterPos > tipPos, "Outer after must stay inside outer admonition");
   });
+
+  it("should close multi-line MDX blocks when closing tag follows content on the same line (#20)", () => {
+    const doc = [
+      '<Card title="Inline Close">',
+      "  First line",
+      "  Content</Card>",
+      "",
+      "Outside paragraph.",
+    ].join("\n");
+    const result = provider.computeDiff(doc, doc);
+    const contentPos = result.html.indexOf("Content");
+    const outsidePos = result.html.indexOf("Outside paragraph.");
+    const cardBodyEnd = result.html.indexOf("</div>", contentPos);
+    assert.ok(contentPos > 0, "Content before closing tag must be preserved");
+    assert.ok(outsidePos > contentPos, "Outside paragraph must be preserved");
+    assert.ok(cardBodyEnd > contentPos && cardBodyEnd < outsidePos, "Outside paragraph must not be swallowed into Card");
+  });
+
+  it("should track mid-line opening tags and avoid closing PascalCase blocks on lowercase HTML tags (#20)", () => {
+    const nestedMidLineDoc = [
+      '<Card title="Outer">',
+      '  Prefix <Card title="Inner">',
+      "    Nested body",
+      "  </Card>",
+      "  Still in outer",
+      "</Card>",
+      "",
+      "After outer card.",
+    ].join("\n");
+    const nestedResult = provider.computeDiff(nestedMidLineDoc, nestedMidLineDoc);
+    const stillInOuterPos = nestedResult.html.indexOf("Still in outer");
+    const afterOuterPos = nestedResult.html.indexOf("After outer card.");
+    const outerEnd = nestedResult.html.indexOf("</div>", stillInOuterPos);
+    assert.ok(stillInOuterPos > 0, "Text after inner </Card> must remain in outer Card");
+    assert.ok(outerEnd > stillInOuterPos && outerEnd < afterOuterPos, "Outer Card must close after Still in outer");
+
+    const lowercaseHtmlDoc = [
+      "<Table>",
+      "  <table><tr><td>Cell</td></tr></table>",
+      "  Still inside Table block",
+      "</Table>",
+      "",
+      "Paragraph after Table.",
+    ].join("\n");
+    const lowercaseResult = provider.computeDiff(lowercaseHtmlDoc, lowercaseHtmlDoc);
+    const insideTablePos = lowercaseResult.html.indexOf("Still inside Table block");
+    const afterTablePos = lowercaseResult.html.indexOf("Paragraph after Table.");
+    const tableBlockEnd = lowercaseResult.html.indexOf("</div>", insideTablePos);
+    assert.ok(insideTablePos > 0, "Text after </table> must stay inside <Table>");
+    assert.ok(tableBlockEnd > insideTablePos && tableBlockEnd < afterTablePos, "<Table> must not be closed by </table>");
+  });
 });
 

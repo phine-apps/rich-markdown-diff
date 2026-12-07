@@ -3739,18 +3739,25 @@ export function fixInvalidNesting(html: string): string {
       const inner = fixed.slice(innerStart, supCloseIdx);
       const prefix = lower.slice(0, idx);
       const hasOpenSup = prefix.lastIndexOf("<sup") > prefix.lastIndexOf("</sup");
+      const openInsMatches = candidateInnerLower.match(/<ins\b/g);
+      const openInsCount = openInsMatches ? openInsMatches.length : 0;
+      const isOuterInsAlreadyClosed = closeInsCount > openInsCount;
 
       parts.push(fixed.slice(cursor, idx));
       if (hasOpenSup) {
-        const openInsMatches = candidateInnerLower.match(/<ins\b/g);
-        const openInsCount = openInsMatches ? openInsMatches.length : 0;
-        if (/\bdiffmod\b|<del\b/i.test(inner)) {
+        if (isOuterInsAlreadyClosed) {
+          // Outer <ins class="mod"> is already closed before </sup>; preserve valid nesting
+          parts.push(fixed.slice(idx, supCloseIdx + 6));
+        } else if (/\bdiffmod\b|<del\b/i.test(inner)) {
           parts.push(`<ins class="mod">${inner}</ins></sup>`);
         } else if (openInsCount > 0 && openInsCount === closeInsCount) {
           parts.push(`${inner}</sup>`);
         } else {
           parts.push(fixed.slice(idx, supCloseIdx + 6));
         }
+      } else if (isOuterInsAlreadyClosed) {
+        // Outer <ins class="mod"> is already closed and </sup> has no matching <sup>
+        parts.push(`<ins class="mod">${inner}`);
       } else {
         parts.push(`<ins class="mod">${inner}</ins>`);
       }

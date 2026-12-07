@@ -2560,6 +2560,9 @@ export function getWebviewContent(
         };
 
         const toggleInline = () => {
+            if (!isRestoringViewState) {
+              hasUserInteracted = true;
+            }
             isInline = !isInline;
           noteRuntimeEvent('toggle-inline', { isInline });
             if (isInline) {
@@ -2576,6 +2579,7 @@ export function getWebviewContent(
                 // Defer cleanup to ensure class removal processed? No, sync is fine.
                 // Re-calculate ghosts for split mode
                 cleanupGhosts();
+                scaleSlides();
             }
             // Recalculate changes because visibility changed
             scheduleLayoutRefresh();
@@ -2642,6 +2646,9 @@ export function getWebviewContent(
         };
         
         const toggleFold = () => {
+             if (!isRestoringViewState) {
+               hasUserInteracted = true;
+             }
              isFolded = !isFolded;
              noteRuntimeEvent('toggle-fold', { isFolded });
              const c1 = applyFolding(leftContent, isFolded, 'original');
@@ -3228,6 +3235,7 @@ export function getWebviewContent(
         }
 
         const handleRulerClick = (e, pane) => {
+            hasUserInteracted = true;
             const ruler = e.currentTarget;
             const rect = ruler.getBoundingClientRect();
             const clickY = e.clientY - rect.top;
@@ -3538,6 +3546,7 @@ export function getWebviewContent(
         }
 
         function goNext() {
+            hasUserInteracted = true;
             if (!changeElements || changeElements.length === 0) collectChanges();
             if (changeElements.length === 0) return;
 
@@ -3550,6 +3559,7 @@ export function getWebviewContent(
         }
 
         function goPrev() {
+            hasUserInteracted = true;
             if (!changeElements || changeElements.length === 0) collectChanges();
             if (changeElements.length === 0) return;
 
@@ -3778,9 +3788,23 @@ export function getWebviewContent(
               }
         };
 
+        const isVisibleMarpSection = (section, pane) => {
+            if (!section || !section.isConnected) return false;
+            if (section.classList.contains('footnotes')) return false;
+            if (!isInline && pane) {
+                if (pane.id === 'left-pane' && section.closest('ins')) return false;
+                if (pane.id === 'right-pane' && section.closest('del')) return false;
+            }
+            if (section.closest('.ghost-hidden, .folded-region-item')) return false;
+            const style = window.getComputedStyle(section);
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+            const rect = section.getBoundingClientRect();
+            return rect.height > 0 && rect.width > 0;
+        };
+
         const syncScrollMarp = (sourcePane, targetPane) => {
-            const sourceSections = Array.from(sourcePane.querySelectorAll('section'));
-            const targetSections = Array.from(targetPane.querySelectorAll('section'));
+            const sourceSections = Array.from(sourcePane.querySelectorAll('section')).filter(s => isVisibleMarpSection(s, sourcePane));
+            const targetSections = Array.from(targetPane.querySelectorAll('section')).filter(s => isVisibleMarpSection(s, targetPane));
             
             if (sourceSections.length === 0 || targetSections.length === 0) return;
 
@@ -3801,10 +3825,11 @@ export function getWebviewContent(
                 }
             }
 
-            // Sync to the same slide index in target
-            if (currentSlideIndex >= 0 && currentSlideIndex < targetSections.length) {
+            // Sync to the matching (or clamped) visible slide index in target
+            const targetSlideIndex = Math.min(Math.max(0, currentSlideIndex), targetSections.length - 1);
+            if (currentSlideIndex >= 0 && targetSlideIndex >= 0 && targetSlideIndex < targetSections.length) {
                 const sourceSlide = sourceSections[currentSlideIndex];
-                const targetSlide = targetSections[currentSlideIndex];
+                const targetSlide = targetSections[targetSlideIndex];
                 
                 const sourceSlideTop = getRelativeTop(sourceSlide, sourcePane);
                 const sourceRelativePosInSlide = sourceScrollTop - sourceSlideTop;
@@ -3822,14 +3847,15 @@ export function getWebviewContent(
         const scaleSlides = () => {
              const isMarp = document.body.classList.contains('marp-mode');
              if (isMarp) {
-                 const panes = [leftPane, rightPane];
+                 const panes = isInline ? [rightPane] : [leftPane, rightPane];
                  panes.forEach(pane => {
+                     if (!pane || pane.clientWidth <= 0) return;
                      const sections = pane.querySelectorAll('section');
                      if (sections.length === 0) return;
                      
-                     const containerWidth = pane.clientWidth - 40; // Subtract padding
+                     const containerWidth = Math.max(0, pane.clientWidth - 40); // Subtract padding
                      const baseWidth = 1280; // Marp default width
-                     const scale = Math.min(1, containerWidth / baseWidth);
+                     const scale = Math.max(0.05, Math.min(1, containerWidth / baseWidth));
                      
                      sections.forEach(s => {
                          s.style.width = baseWidth + 'px';
@@ -3925,6 +3951,7 @@ export function getWebviewContent(
                 item.textContent = h.innerText.replace(/[\\n\\t]/g, ' ').trim();
                 item.onclick = (e) => {
                     e.stopPropagation();
+                    hasUserInteracted = true;
                     const targetTop = getRelativeTop(h, pane);
                     pane.scrollTop = targetTop - 5; 
                 };
@@ -4008,6 +4035,9 @@ export function getWebviewContent(
             const target = e.target;
             const pane = target.closest('.pane');
             if (!pane) return;
+
+            lastQuickEditStart = null;
+            BlockEditor.close();
 
             let side = pane.id === 'left-pane' ? 'original' : 'modified';
 
@@ -4095,17 +4125,23 @@ export function getWebviewContent(
 
             let lineAttr = lineEl.getAttribute('data-line');
             if (!lineAttr && alertEl) {
-                // If alert container lacks data-line, try to find it in a child
-                const childWithLine = alertEl.querySelector('[data-line]');
-                if (childWithLine) {
-                    lineAttr = childWithLine.getAttribute('data-line');
+                // If alert container lacks data-line, try to find it in the clicked descendant or first child
+                const targetLineEl = e.target.closest('[data-line]');
+                const fallbackLineEl =
+                    targetLineEl && alertEl.contains(targetLineEl)
+                        ? targetLineEl
+                        : alertEl.querySelector('[data-line]');
+                if (fallbackLineEl) {
+                    lineEl = fallbackLineEl;
+                    lineAttr = fallbackLineEl.getAttribute('data-line');
                 }
             }
 
             if (!lineAttr) return;
 
             const lineStart = parseInt(lineAttr, 10);
-            const lineEnd = parseInt(lineEl.getAttribute('data-line-end'), 10) || lineStart + 1;
+            const parsedLineEnd = parseInt(lineEl.getAttribute('data-line-end'), 10);
+            const lineEnd = Number.isNaN(parsedLineEnd) ? lineStart + 1 : parsedLineEnd;
 
             lastQuickEditStart = {
                 time: Date.now(),
@@ -4329,9 +4365,9 @@ export function getWebviewContent(
                 tabs.className = 'image-diff-tabs';
                 
                 const modes = [
-                    { id: 'side-by-side', label: '${t("Side-by-Side")}' },
-                    { id: 'swipe', label: '${t("Swipe")}' },
-                    { id: 'onion-skin', label: '${t("Onion Skin")}' }
+                    { id: 'side-by-side', label: t("Side-by-Side") },
+                    { id: 'swipe', label: t("Swipe") },
+                    { id: 'onion-skin', label: t("Onion Skin") }
                 ];
                 
                 const sliderContainer = document.createElement('div');
@@ -4530,6 +4566,7 @@ export function getWebviewContent(
                     // Optional: could implement caret syncing or other features
                     break;
                 case 'syncScroll':
+                    hasUserInteracted = true;
                     const ratio = message.ratio;
                   if (ratio !== undefined) {
                         const leftTarget = ratio * (leftPane.scrollHeight - leftPane.clientHeight);
@@ -4541,7 +4578,7 @@ export function getWebviewContent(
                     }
                     break;
                 case 'receiveBlockSource':
-                    BlockEditor.onSourceReceived(message.content);
+                    BlockEditor.onSourceReceived(message.content, message.requestId);
                     break;
                 case 'quickEditDisabled':
                     BlockEditor.close();
@@ -4554,34 +4591,48 @@ export function getWebviewContent(
         const BlockEditor = {
             activeOverlay: null,
             activeInfo: null,
+            nextRequestId: 1,
 
             start(el, lineStart, lineEnd) {
                 this.close();
-                this.activeInfo = { el, lineStart, lineEnd };
+                const requestId = this.nextRequestId++;
+                this.activeInfo = { el, lineStart, lineEnd, requestId };
                 vscode.postMessage({
                     command: 'requestBlockSource',
+                    requestId,
                     lineStart,
                     lineEnd
                 });
                 statusMsg.textContent = t("Loading source...");
             },
 
-            onSourceReceived(content) {
+            onSourceReceived(content, requestId) {
                 if (!this.activeInfo) return;
+                if (
+                    requestId !== undefined &&
+                    requestId !== this.activeInfo.requestId
+                ) {
+                    return;
+                }
                 statusMsg.textContent = '';
                 this.showOverlay(content);
             },
 
             showOverlay(content) {
+                if (!this.activeInfo) return;
+                if (this.activeOverlay) {
+                    this.activeOverlay.remove();
+                    this.activeOverlay = null;
+                }
                 const { el, lineStart, lineEnd } = this.activeInfo;
                 const rect = el.getBoundingClientRect();
-                const paneRect = rightPane.getBoundingClientRect();
+                const contentRect = rightContent.getBoundingClientRect();
 
                 const overlay = document.createElement('div');
                 overlay.className = 'block-editor-overlay';
                 
-                // Position overlay over the element but constrained to pane
-                overlay.style.top = (rect.top - paneRect.top + rightPane.scrollTop) + 'px';
+                // Position overlay relative to rightContent (its offsetParent)
+                overlay.style.top = (rect.top - contentRect.top) + 'px';
                 overlay.style.left = '10px';
                 overlay.style.right = '10px';
                 overlay.style.width = 'calc(100% - 40px)';
@@ -4657,6 +4708,9 @@ export function getWebviewContent(
                     this.activeOverlay = null;
                 }
                 this.activeInfo = null;
+                if (statusMsg.textContent === t("Loading source...")) {
+                    statusMsg.textContent = '';
+                }
             }
         };
         const getCssVar = (name, fallback = '') => {
