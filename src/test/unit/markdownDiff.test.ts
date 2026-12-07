@@ -2240,5 +2240,91 @@ title: "Doc 1"
       "Obsidian tag click handler should ensure # prefix",
     );
   });
+
+  it("safely localizes image diff controls with quotes/newlines via client-side t() (#15)", () => {
+    const provider = new MarkdownDiffProvider();
+    const html = provider.getWebviewContent(
+      "<p>Test</p>",
+      "",
+      "",
+      "",
+      "",
+      "Old",
+      "New",
+      "https://example.invalid",
+      {
+        "Side-by-Side": "Side'by\\Side\nLine2</script>",
+        Swipe: "Swipe'Mode",
+        "Onion Skin": "Onion\"Skin",
+      },
+    );
+
+    assert.ok(
+      html.includes("label: t(\"Side-by-Side\")"),
+      "initImageDiffs should call client-side t() instead of interpolating raw string literal",
+    );
+
+    const vm = require("vm");
+    const scriptOpenRe = /<script\b[^>]*>/gi;
+    let openMatch: RegExpExecArray | null;
+    while ((openMatch = scriptOpenRe.exec(html)) !== null) {
+      const openEnd = openMatch.index + openMatch[0].length;
+      const closeEnd = findClosing(html, openMatch.index, "script");
+      assert.ok(closeEnd !== -1, "Every <script> tag must have a matching closing tag");
+      const closeStart = html.lastIndexOf("<", closeEnd - 1);
+      new vm.Script(html.slice(openEnd, closeStart));
+      scriptOpenRe.lastIndex = closeEnd;
+    }
+  });
+
+  it("guards toolbar interaction scroll state, Quick Edit race/alert/dblclick/positioning, and Marp scaling/sync (#16-#18)", () => {
+    const provider = new MarkdownDiffProvider();
+    const html = provider.getWebviewContent("<p>Test</p>", "", "", "", "");
+
+    // #16: toolbar/command actions mark user interaction when not restoring initial state
+    assert.ok(
+      html.includes("if (!isRestoringViewState) {\n              hasUserInteracted = true;\n            }\n            isInline = !isInline;"),
+      "toggleInline should mark user interaction outside initial restore",
+    );
+    assert.ok(
+      html.includes("if (!isRestoringViewState) {\n               hasUserInteracted = true;\n             }\n             isFolded = !isFolded;"),
+      "toggleFold should mark user interaction outside initial restore",
+    );
+    assert.ok(
+      html.includes("function goNext() {\n            hasUserInteracted = true;"),
+      "goNext should mark user interaction so stabilizeLayout does not revert scroll",
+    );
+
+    // #17: requestId correlation, dblclick cleanup, alert lineEl fallback update, rightContent positioning
+    assert.ok(
+      html.includes("requestId !== this.activeInfo.requestId"),
+      "BlockEditor.onSourceReceived should verify requestId",
+    );
+    assert.ok(
+      html.includes("lastQuickEditStart = null;\n            BlockEditor.close();"),
+      "dblclick handler should close pending BlockEditor before opening source",
+    );
+    assert.ok(
+      html.includes("lineEl = fallbackLineEl;\n                    lineAttr = fallbackLineEl.getAttribute('data-line');"),
+      "Alert fallback should update lineEl so data-line-end is read from the matched element",
+    );
+    assert.ok(
+      html.includes("const contentRect = rightContent.getBoundingClientRect();\n") &&
+        html.includes("overlay.style.top = (rect.top - contentRect.top) + 'px';"),
+      "BlockEditor.showOverlay should compute top relative to rightContent",
+    );
+
+    // #18: Marp visible section filtering and non-negative scaleSlides
+    assert.ok(
+      html.includes("isVisibleMarpSection"),
+      "syncScrollMarp should filter out hidden opposite-side sections",
+    );
+    assert.ok(
+      html.includes("const panes = isInline ? [rightPane] : [leftPane, rightPane];") &&
+        html.includes("if (!pane || pane.clientWidth <= 0) return;") &&
+        html.includes("Math.max(0.05, Math.min(1, containerWidth / baseWidth))"),
+      "scaleSlides should skip hidden panes in inline mode and clamp scale >= 0.05",
+    );
+  });
 });
 

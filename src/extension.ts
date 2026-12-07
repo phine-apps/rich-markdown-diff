@@ -841,7 +841,18 @@ export function attachDiffWebviewMessageHandler(
           for (let i = start; i < end && i < document.lineCount; i++) {
             content += document.lineAt(i).text + (i < end - 1 ? "\n" : "");
           }
-          panel.webview.postMessage({ command: "receiveBlockSource", content });
+          const response: {
+            command: "receiveBlockSource";
+            content: string;
+            requestId?: number | string;
+          } = { command: "receiveBlockSource", content };
+          if (
+            typeof message.requestId === "number" ||
+            typeof message.requestId === "string"
+          ) {
+            response.requestId = message.requestId;
+          }
+          panel.webview.postMessage(response);
         } catch (e) {
           console.error("Failed to read block source:", e);
         }

@@ -487,5 +487,29 @@ describe("Structural Diff HTML Integrity", () => {
         `Unchanged img must not be hidden inside diff-block: ${consolidated}`,
       );
     });
+
+    it("does not inject a duplicate </ins> into already-closed <sup><ins class=\"mod\">...</ins></sup> (#14)", () => {
+      const closedInput = '<sup><ins class="mod"><del class="diffmod">old</del>new</ins></sup>';
+      const closedResult = fixInvalidNesting(closedInput);
+      assert.strictEqual(closedResult, closedInput);
+      assert.ok(areHtmlTagsBalanced(closedResult), `Unbalanced HTML: ${closedResult}`);
+
+      const orphanSupClosedInput = '<ins class="mod"><del class="diffmod">old</del>new</ins></sup>';
+      const orphanSupClosedResult = fixInvalidNesting(orphanSupClosedInput);
+      assert.strictEqual(
+        orphanSupClosedResult,
+        '<ins class="mod"><del class="diffmod">old</del>new</ins>',
+      );
+      assert.ok(areHtmlTagsBalanced(orphanSupClosedResult));
+
+      // Still repairs unclosed <ins class="mod"> when htmldiff-js omitted </ins> before </sup>
+      const unclosedInput = '<sup><ins class="mod"><del class="diffmod">old</del>new</sup>';
+      const unclosedResult = fixInvalidNesting(unclosedInput);
+      assert.strictEqual(
+        unclosedResult,
+        '<sup><ins class="mod"><del class="diffmod">old</del>new</ins></sup>',
+      );
+      assert.ok(areHtmlTagsBalanced(unclosedResult));
+    });
   });
 });
