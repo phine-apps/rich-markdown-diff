@@ -22,7 +22,12 @@
  * SOFTWARE.
  */
 
-import { findClosing, stripHtmlTags } from "./domUtils";
+import {
+  extractBalancedInner,
+  findClosing,
+  findOpeningTagEnd,
+  stripHtmlTags,
+} from "./domUtils";
 
 /**
  * Performs a structural diff between two HTML tables.
@@ -89,22 +94,8 @@ export function parseTable(html: string) {
   const headers: { html: string; attrs: string; tag?: string }[] = [];
 
   const getInner = (h: string, tag: string) => {
-    let openTagEnd = -1;
-    let inQuote: string | null = null;
     const prefixLen = tag.length + 1; // "<" + tag
-    for (let i = prefixLen; i < h.length; i++) {
-      const ch = h[i];
-      if (inQuote) {
-        if (ch === inQuote) {
-          inQuote = null;
-        }
-      } else if (ch === '"' || ch === "'") {
-        inQuote = ch;
-      } else if (ch === ">") {
-        openTagEnd = i;
-        break;
-      }
-    }
+    const openTagEnd = findOpeningTagEnd(h, prefixLen);
     if (openTagEnd === -1) {
       return null;
     }
@@ -123,39 +114,80 @@ export function parseTable(html: string) {
       cells: { html: string; attrs: string; tag: string }[];
       attrs: string;
     }[] = [];
-    const trRegex = /<tr\b[^>]*>/gi;
+    const trRegex = /<tr(?=[\s/>])/gi;
     trRegex.lastIndex = 0;
     let trStartMatch;
     while ((trStartMatch = trRegex.exec(sectionHtml)) !== null) {
       const absoluteTrStart = trStartMatch.index;
+      const trOpenEnd = findOpeningTagEnd(sectionHtml, absoluteTrStart + 3);
+      if (trOpenEnd === -1) {
+        trRegex.lastIndex = absoluteTrStart + 3;
+        continue;
+      }
       const trEnd = findClosing(sectionHtml, absoluteTrStart, "tr");
       if (trEnd === -1) {
-        trRegex.lastIndex = absoluteTrStart + 4;
+        trRegex.lastIndex = trOpenEnd + 1;
         continue;
       }
 
-      const trFull = sectionHtml.substring(absoluteTrStart, trEnd);
-      const trAttrs = trStartMatch[0].match(/<tr([^>]*)>/i)?.[1] || "";
+      const trParts = extractBalancedInner(
+        sectionHtml,
+        absoluteTrStart,
+        trOpenEnd,
+        trEnd,
+        2,
+      );
+      if (!trParts) {
+        trRegex.lastIndex = trEnd;
+        continue;
+      }
+
+      const trAttrs = trParts.attrs;
+      const trInner = trParts.inner;
       const cells: { html: string; attrs: string; tag: string }[] = [];
 
-      const cellRegex = /<(td|th)\b[^>]*>/gi;
-      cellRegex.lastIndex = 0;
-      let cellStartMatch;
-      while ((cellStartMatch = cellRegex.exec(trFull)) !== null) {
-        const tag = cellStartMatch[1].toLowerCase();
-        const absoluteCellStart = cellStartMatch.index;
-        const cellEnd = findClosing(trFull, absoluteCellStart, tag);
-        if (cellEnd === -1) {
-          cellRegex.lastIndex = absoluteCellStart + 4;
+      // Scan only inside <tr>'s inner HTML, skipping comments and other tags' attributes
+      // so quoted strings like <tr title="<td>"> or <span title="<th>"> are never mistaken for cells.
+      let pos = 0;
+      const trLen = trInner.length;
+      while (pos < trLen) {
+        if (trInner[pos] !== "<") {
+          pos++;
           continue;
         }
-
-        const cellFull = trFull.substring(absoluteCellStart, cellEnd);
-        const info = getInner(cellFull, tag);
-        if (info) {
-          cells.push({ html: info.content, attrs: info.attrs, tag });
+        if (trInner.startsWith("<!--", pos)) {
+          const commentEnd = trInner.indexOf("-->", pos + 4);
+          if (commentEnd === -1) {
+            break;
+          }
+          pos = commentEnd + 3;
+          continue;
         }
-        cellRegex.lastIndex = cellEnd;
+        const cellMatch = /^<(td|th)(?=[\s/>])/i.exec(
+          trInner.slice(pos, pos + 4),
+        );
+        if (cellMatch) {
+          const tag = cellMatch[1].toLowerCase();
+          const cellEnd = findClosing(trInner, pos, tag);
+          if (cellEnd !== -1) {
+            const cellFull = trInner.substring(pos, cellEnd);
+            const info = getInner(cellFull, tag);
+            if (info) {
+              cells.push({ html: info.content, attrs: info.attrs, tag });
+            }
+            pos = cellEnd;
+            continue;
+          }
+        }
+        if (pos + 1 < trLen && /[a-zA-Z!/]/.test(trInner[pos + 1])) {
+          const otherTagEnd = findOpeningTagEnd(trInner, pos + 1);
+          if (otherTagEnd === -1) {
+            break;
+          }
+          pos = otherTagEnd + 1;
+          continue;
+        }
+        pos++;
       }
 
       extracted.push({ cells, attrs: trAttrs });
@@ -218,7 +250,20 @@ export function parseTable(html: string) {
     rows.push(...extractRows(html));
   }
 
-  const tableAttrs = html.match(/<table([^>]*)>/i)?.[1] || "";
+  let tableAttrs = "";
+  const tableOpenMatch = html.match(/<table(?=[\s/>])/i);
+  if (tableOpenMatch && tableOpenMatch.index !== undefined) {
+    const tableOpenEnd = findOpeningTagEnd(
+      html,
+      tableOpenMatch.index + "<table".length,
+    );
+    if (tableOpenEnd !== -1) {
+      tableAttrs = html.slice(
+        tableOpenMatch.index + "<table".length,
+        tableOpenEnd,
+      );
+    }
+  }
   return { headers, rows, footerRows, tableAttrs };
 }
 

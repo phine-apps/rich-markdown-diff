@@ -27,7 +27,12 @@ import MarkdownIt = require("markdown-it");
 import * as htmldiff from "htmldiff-js";
 import matter from "gray-matter";
 import { sanitizeHtml, escapeHtml } from "./markdown/sanitizer";
-import { findClosing, stripHtmlTags } from "./markdown/domUtils";
+import {
+  extractBalancedInner,
+  findClosing,
+  findOpeningTagEnd,
+  stripHtmlTags,
+} from "./markdown/domUtils";
 import { getWebviewContent } from "./markdown/webviewTemplate";
 import {
   cleanMarpHtml,
@@ -69,7 +74,9 @@ export function wrapTablesForScrolling(html: string): string {
     // Check if an <ins> or <del> immediately precedes the <table>
     let wrapperStart = nextTable;
     const precedingSlice = html.slice(pos, nextTable);
-    const wrapperMatch = precedingSlice.match(/<(ins|del)\b([^>]*)>\s*$/i);
+    const wrapperMatch = precedingSlice.match(
+      /<(ins|del)\b((?:[^>"']|"[^"]*"|'[^']*')*)>\s*$/i,
+    );
     if (wrapperMatch) {
       wrapperStart = nextTable - wrapperMatch[0].length;
     }
@@ -110,7 +117,10 @@ export function wrapTablesForScrolling(html: string): string {
     const preceding = html.slice(0, effectiveStart).trim();
     const following = html.slice(matchEnd).trim();
 
-    const isPrecededByScrollDiv = /<div\b[^>]*\bclass=["'][^"']*\b(table-scroll|table-block-wrapper)\b[^"']*["'][^>]*>\s*(?:<div\b[^>]*\bclass=["'][^"']*\btable-scroll\b[^"']*["'][^>]*>\s*)?$/i.test(preceding);
+    const isPrecededByScrollDiv =
+      /<div\b(?:[^>"']|"[^"]*"|'[^']*')*\bclass=["'][^"']*\b(table-scroll|table-block-wrapper)\b[^"']*["'](?:[^>"']|"[^"]*"|'[^']*')*>\s*(?:<div\b(?:[^>"']|"[^"]*"|'[^']*')*\bclass=["'][^"']*\btable-scroll\b[^"']*["'](?:[^>"']|"[^"]*"|'[^']*')*>\s*)?$/i.test(
+        preceding,
+      );
     const isFollowedByCloseDiv = /^\s*<\/div>\s*(?:<\/div>)?/i.test(following);
 
     if (isPrecededByScrollDiv && isFollowedByCloseDiv) {
@@ -340,7 +350,9 @@ export class MarkdownDiffProvider {
       const matches = lcsAlignment(oldSlides, newSlides, (a, b) => {
         // Heuristic: match by header if present
         const getHeader = (s: string) => {
-          const m = s.match(/<(h[1-3])\b[^>]*>([\s\S]*?)<\/\1>/i);
+          const m = s.match(
+            /<(h[1-3])\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/\1>/i,
+          );
           if (!m) {
             return null;
           }
@@ -378,7 +390,9 @@ export class MarkdownDiffProvider {
         }
         // Fallback: match by identical content (excluding section attributes)
         const stripAttrs = (s: string) =>
-          s.replace(/^<section\b[^>]*>/i, "<section>").trim();
+          s
+            .replace(/^<section\b(?:[^>"']|"[^"]*"|'[^']*')*>/i, "<section>")
+            .trim();
         return stripAttrs(a) === stripAttrs(b);
       });
 
@@ -404,16 +418,40 @@ export class MarkdownDiffProvider {
         if (oSlide === nSlide) {
           diffSlides += `<div class="marp-slide-wrapper">${oSlide}</div>`;
         } else {
-          // Extract content and attributes
-          const sectionMatchRegex =
-            /^<section\b([^>]*)>([\s\S]*?)<\/section>$/i;
-          const oMatch = oSlide.match(sectionMatchRegex);
-          const nMatch = nSlide.match(sectionMatchRegex);
+          // Extract content and attributes using quote-aware, depth-tracked boundaries
+          const parseSectionSlide = (
+            slide: string,
+          ): { attrs: string; inner: string } | null => {
+            if (!/^<section(?=[\s/>])/i.test(slide)) {
+              return null;
+            }
+            const tagEnd = findOpeningTagEnd(slide, 0);
+            if (tagEnd === -1) {
+              return null;
+            }
+            const closeEnd = findClosing(slide, 0, "section");
+            if (closeEnd !== slide.length) {
+              return null;
+            }
+            const extracted = extractBalancedInner(
+              slide,
+              0,
+              tagEnd,
+              closeEnd,
+              "section".length,
+            );
+            return extracted
+              ? { attrs: extracted.attrs, inner: extracted.inner }
+              : null;
+          };
+
+          const oMatch = parseSectionSlide(oSlide);
+          const nMatch = parseSectionSlide(nSlide);
 
           if (oMatch && nMatch) {
-            const oInner = oMatch[2];
-            const nAttrs = nMatch[1];
-            const nInner = nMatch[2];
+            const oInner = oMatch.inner;
+            const nAttrs = nMatch.attrs;
+            const nInner = nMatch.inner;
 
             // Diff the inner content
             const { diff: diffInner } = executeWithFullPipeline(
