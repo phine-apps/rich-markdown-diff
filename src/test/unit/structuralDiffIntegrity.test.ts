@@ -2,6 +2,8 @@ import * as assert from "assert";
 import { MarkdownDiffProvider } from "../../markdownDiff";
 import { areHtmlTagsBalanced } from "../../markdown/domUtils";
 import {
+  checkIfAllContentIsWrapped,
+  chunkedExecute,
   cleanupUnbalancedDiffTags,
   consolidateBlockDiffs,
   extractSharedReparentedLists,
@@ -9,8 +11,10 @@ import {
   flattenDiffNesting,
   markGhostListItems,
   refineBlockDiffs,
+  replaceComplexBlocksWithTokens,
   splitConsolidatedDiffs,
 } from "../../markdown/structuralDiff";
+import htmldiff = require("htmldiff-js");
 
 describe("Structural Diff HTML Integrity", () => {
   let provider: MarkdownDiffProvider;
@@ -313,6 +317,174 @@ describe("Structural Diff HTML Integrity", () => {
       assert.strictEqual(
         pass2Result,
         "<ul><li>Shared1</li></ul><ul><li>Shared2</li></ul>",
+      );
+    });
+  });
+
+  describe("review findings 7-13 regression & adversarial guards", () => {
+    const rawExecute =
+      (htmldiff as unknown as { execute?: (o: string, n: string) => string })
+        .execute ||
+      (htmldiff as unknown as { default?: { execute?: (o: string, n: string) => string } })
+        .default?.execute ||
+      (htmldiff as unknown as (o: string, n: string) => string);
+
+    it("handles Marp slides with '>' in heading or section attributes without HTML corruption (#7)", () => {
+      const oldMd = [
+        "---",
+        "marp: true",
+        "---",
+        '<h1 title="a>b">Slide Title</h1>',
+        "",
+        "Old body",
+      ].join("\n");
+      const newMd = [
+        "---",
+        "marp: true",
+        "---",
+        '<h1 title="a>b">Slide Title</h1>',
+        "",
+        "New body",
+      ].join("\n");
+      const { html } = provider.computeDiff(oldMd, newMd);
+      assert.ok(areHtmlTagsBalanced(html), `Marp HTML must remain balanced: ${html}`);
+      assert.ok(html.includes("New") && html.includes("Old"));
+    });
+
+    it("decodes &#039; and avoids $& replacement corruption in Mermaid refinement (#8)", () => {
+      const oldMd = "```mermaid\ngraph TD\nA --> B\n```";
+      const newMd = "```mermaid\ngraph TD\nA --> It's $& $1\n```";
+      const { html } = provider.computeDiff(oldMd, newMd);
+      assert.ok(areHtmlTagsBalanced(html), `Mermaid diff HTML must be balanced: ${html}`);
+      assert.ok(!html.includes("&amp;#039;"), `Must not double-escape apostrophe: ${html}`);
+      assert.ok(
+        html.includes('data-original-content="graph TD\nA --&gt; It&#039;s $&amp; $1'),
+        `Expected single-escaped data-original-content without $& expansion, got: ${html}`,
+      );
+    });
+
+    it("tokenizes list and table containers even when offset i > 0 (#9)", () => {
+      const html =
+        '<p>Intro</p><ul title="a>b"><li>A</li></ul><table><tr><td>1</td></tr></table>';
+      const { html: tokenized, tokens } = replaceComplexBlocksWithTokens(html, {
+        tokenizeListContainers: true,
+      });
+      const tokenKeys = Object.keys(tokens);
+      assert.strictEqual(tokenKeys.length, 2, `Expected 2 tokens, got ${tokenKeys.length}: ${tokenized}`);
+      assert.ok(tokenKeys.some((k) => k.includes("LIST_UL")));
+      assert.ok(tokenKeys.some((k) => k.includes("TABLE")));
+      assert.ok(tokenized.startsWith("<p>Intro</p>"));
+    });
+
+    it("preserves both halves when <ins> or <del> spans multiple blocks in promoteBlockDiffs (#10)", () => {
+      const insAcross = '<p><ins class="diffins">Line 1</p><p>Line 2</ins></p>';
+      const insResult = fixInvalidNesting(insAcross);
+      assert.ok(areHtmlTagsBalanced(insResult), `Unbalanced result: ${insResult}`);
+      assert.strictEqual(
+        insResult,
+        '<ins class="diffins diff-block"><p>Line 1</p></ins><ins class="diffins diff-block"><p>Line 2</p></ins>',
+      );
+
+      const delAcross = '<p><del class="diffdel">A</p><p>B</p><p>C</del></p>';
+      const delResult = fixInvalidNesting(delAcross);
+      assert.ok(areHtmlTagsBalanced(delResult), `Unbalanced result: ${delResult}`);
+      assert.strictEqual(
+        delResult,
+        '<del class="diffdel diff-block"><p>A</p></del>' +
+          '<del class="diffdel diff-block"><p>B</p></del>' +
+          '<del class="diffdel diff-block"><p>C</p></del>',
+      );
+    });
+
+    it("does not duplicate trailing blocks when encountering self-closing <del /> or <ins /> (#11)", () => {
+      const splitInput = "<del /><p>A</p><p>B</p> ";
+      assert.strictEqual(splitConsolidatedDiffs(splitInput), splitInput);
+
+      const flattenInput = "<del /><ins>A</ins><ins>B</ins> ";
+      assert.strictEqual(flattenDiffNesting(flattenInput), flattenInput);
+
+      const ghostInput = "<del /><li /><ul><li>Item</li></ul>";
+      assert.strictEqual(markGhostListItems(ghostInput), ghostInput);
+
+      const reparentInput = '<del class="diff-block" /><ins /><ul><li>Item</li></ul>';
+      assert.strictEqual(extractSharedReparentedLists(reparentInput), reparentInput);
+    });
+
+    it("preserves heading level changes, preambles, and granularity in chunkedExecute (#12)", () => {
+      const levelChange = chunkedExecute(
+        "<h1>Intro</h1><p>X</p><h2>Title</h2><p>Old</p>",
+        "<h1>Intro</h1><p>X</p><h3>Title</h3><p>New</p>",
+        rawExecute,
+      );
+      assert.ok(levelChange.includes("<h2") && levelChange.includes("<h3"), `Heading level change lost: ${levelChange}`);
+      assert.ok(levelChange.includes("<del") && levelChange.includes("<ins"));
+
+      const preambleDiff = chunkedExecute(
+        "<p>Unchanged preamble</p><h1>H</h1><p>Old body</p>",
+        "<p>Unchanged preamble</p><h1>H</h1><p>New body</p>",
+        rawExecute,
+      );
+      assert.ok(
+        preambleDiff.startsWith("<p>Unchanged preamble</p>"),
+        `Unchanged preamble should not be wrapped in del/ins: ${preambleDiff}`,
+      );
+
+      // >50KB paragraphs with 1 heading inserted in the middle and 1 modified paragraph
+      const para = "<p>Repeated unchanged paragraph content for large document chunk test.</p>\n";
+      const oldLarge = para.repeat(450) + "<p>Target old word here.</p>\n" + para.repeat(450);
+      const newLarge =
+        para.repeat(200) +
+        "<h1>Added Heading</h1>\n" +
+        para.repeat(250) +
+        "<p>Target new word here.</p>\n" +
+        para.repeat(450);
+      assert.ok(oldLarge.length + newLarge.length > 50000);
+
+      const largeResult = chunkedExecute(oldLarge, newLarge, rawExecute);
+      assert.ok(
+        !largeResult.includes(`<del class="diffdel diff-block">${oldLarge}`),
+        "Must not fall back to whole-document deletion",
+      );
+      assert.ok(largeResult.includes("<ins class=\"diffins diff-block\"><h1>Added Heading</h1>\n</ins>") || largeResult.includes("<h1>Added Heading</h1>"));
+      assert.ok(
+        largeResult.includes("<del") && largeResult.includes("old") && largeResult.includes("new"),
+        "Paragraph-level diff granularity must be preserved",
+      );
+    });
+
+    it("does not wrap blocks containing unchanged img, hr, input, or svg in checkIfAllContentIsWrapped (#13)", () => {
+      assert.strictEqual(
+        checkIfAllContentIsWrapped('<div><ins>Caption</ins><img src="unchanged.png"></div>', "ins"),
+        false,
+      );
+      assert.strictEqual(
+        checkIfAllContentIsWrapped("<div><ins>Above</ins><hr></div>", "ins"),
+        false,
+      );
+      assert.strictEqual(
+        checkIfAllContentIsWrapped('<div><ins>Label</ins><input type="checkbox"></div>', "ins"),
+        false,
+      );
+      assert.strictEqual(
+        checkIfAllContentIsWrapped('<div><ins>Title</ins><svg><circle /></svg></div>', "ins"),
+        false,
+      );
+      // Should still return true when media tag is inside <ins> or inside an attribute string
+      assert.strictEqual(
+        checkIfAllContentIsWrapped('<div><ins><img src="new.png">Caption</ins></div>', "ins"),
+        true,
+      );
+      assert.strictEqual(
+        checkIfAllContentIsWrapped('<div data-note="<img>"><ins>All added</ins></div>', "ins"),
+        true,
+      );
+
+      const consolidated = consolidateBlockDiffs(
+        '<div><ins>Caption</ins><img src="unchanged.png"></div>',
+      );
+      assert.ok(
+        !consolidated.startsWith('<ins class="diffins diff-block">'),
+        `Unchanged img must not be hidden inside diff-block: ${consolidated}`,
       );
     });
   });
