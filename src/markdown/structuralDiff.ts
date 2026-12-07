@@ -25,7 +25,10 @@ import * as crypto from "crypto";
 import { diffTables } from "./tableDiff";
 import {
   areHtmlTagsBalanced,
+  extractBalancedInner,
   findClosing,
+  findOpeningTagEnd,
+  hasOpeningTagInSet,
   HTML_VOID_TAGS,
   stripHtmlTags,
 } from "./domUtils";
@@ -90,31 +93,6 @@ function isBlockLevelRun(s: string): boolean {
     seen = true;
   }
   return seen;
-}
-
-/**
- * Quote-aware scan for the closing `>` of an HTML opening tag starting at `start`.
- */
-function findOpeningTagEnd(html: string, start: number): number {
-  let j = start;
-  const len = html.length;
-  while (j < len) {
-    const ch = html[j];
-    if (ch === ">") {
-      return j;
-    }
-    if (ch === '"' || ch === "'") {
-      j++;
-      while (j < len && html[j] !== ch) {
-        j++;
-      }
-      if (j >= len) {
-        return -1;
-      }
-    }
-    j++;
-  }
-  return -1;
 }
 
 interface BalancedTagMatch {
@@ -242,9 +220,20 @@ function replacePairedDiffBlocks(
       continue;
     }
 
-    const firstCloseStart = html.lastIndexOf("</", firstFullEnd - 1);
-    const firstAttrs = html.slice(firstIdx + 1 + firstKind.length, firstTagEnd);
-    const firstContent = html.slice(firstTagEnd + 1, firstCloseStart);
+    const firstParts = extractBalancedInner(
+      html,
+      firstIdx,
+      firstTagEnd,
+      firstFullEnd,
+      firstKind.length,
+    );
+    if (!firstParts) {
+      parts.push(html.slice(cursor, firstFullEnd));
+      cursor = firstFullEnd;
+      continue;
+    }
+    const firstAttrs = firstParts.attrs;
+    const firstContent = firstParts.inner;
     const firstElements = extractTopLevelTagSequence(firstContent, tagRegex);
     if (
       !firstElements ||
@@ -288,9 +277,20 @@ function replacePairedDiffBlocks(
       continue;
     }
 
-    const secondCloseStart = html.lastIndexOf("</", secondFullEnd - 1);
-    const secondAttrs = html.slice(secondIdx + 1 + secondKind.length, secondTagEnd);
-    const secondContent = html.slice(secondTagEnd + 1, secondCloseStart);
+    const secondParts = extractBalancedInner(
+      html,
+      secondIdx,
+      secondTagEnd,
+      secondFullEnd,
+      secondKind.length,
+    );
+    if (!secondParts) {
+      parts.push(html.slice(cursor, firstFullEnd));
+      cursor = firstFullEnd;
+      continue;
+    }
+    const secondAttrs = secondParts.attrs;
+    const secondContent = secondParts.inner;
     const secondElements = extractTopLevelTagSequence(secondContent, tagRegex);
     if (
       !secondElements ||
@@ -864,6 +864,180 @@ export function splitByBlocks(
 }
 
 /**
+ * Splits an HTML fragment into top-level elements and intervening text/whitespace runs
+ * without cutting inside nested tags, comments, or quoted attributes.
+ */
+function splitTopLevelBlocks(html: string): string[] {
+  const blocks: string[] = [];
+  let i = 0;
+  let lastIndex = 0;
+  let nesting = 0;
+  const len = html.length;
+
+  while (i < len) {
+    if (html[i] === "<") {
+      if (nesting === 0 && i > lastIndex) {
+        blocks.push(html.slice(lastIndex, i));
+        lastIndex = i;
+      }
+
+      if (html.startsWith("<!--", i)) {
+        const endComment = html.indexOf("-->", i + 4);
+        if (endComment !== -1) {
+          i = endComment + 3;
+          if (nesting === 0) {
+            blocks.push(html.slice(lastIndex, i));
+            lastIndex = i;
+          }
+          continue;
+        }
+      }
+
+      if (html[i + 1] === "/") {
+        const closeEnd = findOpeningTagEnd(html, i + 2);
+        if (closeEnd !== -1) {
+          nesting = Math.max(0, nesting - 1);
+          i = closeEnd + 1;
+          if (nesting === 0) {
+            blocks.push(html.slice(lastIndex, i));
+            lastIndex = i;
+          }
+          continue;
+        }
+      } else if (html[i + 1] !== "!" && html[i + 1] !== "?") {
+        const tagMatchRegex = /<([a-z0-9-]+)\b/iy;
+        tagMatchRegex.lastIndex = i;
+        const match = tagMatchRegex.exec(html);
+        if (match) {
+          const tagName = match[1].toLowerCase();
+          const isVoid = HTML_VOID_TAGS.has(tagName);
+          const tagEnd = findOpeningTagEnd(html, i + 1 + match[1].length);
+          if (tagEnd !== -1) {
+            let k = tagEnd - 1;
+            while (k > i && /\s/.test(html[k])) {
+              k--;
+            }
+            const isSelfClosing = k > i && html[k] === "/";
+            if (!isVoid && !isSelfClosing) {
+              nesting++;
+            }
+            i = tagEnd + 1;
+            if (nesting === 0) {
+              blocks.push(html.slice(lastIndex, i));
+              lastIndex = i;
+            }
+            continue;
+          }
+        }
+      }
+    }
+    i++;
+  }
+
+  if (lastIndex < len) {
+    blocks.push(html.slice(lastIndex));
+  }
+
+  return blocks;
+}
+
+function diffBoundedChunks(
+  oldHtml: string,
+  newHtml: string,
+  execute: (old: string, newVal: string) => string,
+): string {
+  const oldChunks = splitByBlocks(oldHtml);
+  const newChunks = splitByBlocks(newHtml);
+  const pairCount = Math.min(oldChunks.length, newChunks.length);
+  let out = "";
+  for (let k = 0; k < pairCount; k++) {
+    out += execute(oldChunks[k].full, newChunks[k].full);
+  }
+  for (let k = pairCount; k < oldChunks.length; k++) {
+    out += `<del class="diffdel diff-block">${oldChunks[k].full}</del>`;
+  }
+  for (let k = pairCount; k < newChunks.length; k++) {
+    out += `<ins class="diffins diff-block">${newChunks[k].full}</ins>`;
+  }
+  return out;
+}
+
+function diffUnmatchedFragment(
+  oldHtml: string,
+  newHtml: string,
+  execute: (old: string, newVal: string) => string,
+): string {
+  if (!oldHtml && !newHtml) {
+    return "";
+  }
+  if (!oldHtml) {
+    return /^\s+$/.test(newHtml)
+      ? newHtml
+      : `<ins class="diffins diff-block">${newHtml}</ins>`;
+  }
+  if (!newHtml) {
+    return /^\s+$/.test(oldHtml)
+      ? ""
+      : `<del class="diffdel diff-block">${oldHtml}</del>`;
+  }
+  if (oldHtml === newHtml) {
+    return newHtml;
+  }
+
+  const DIRECT_EXECUTE_LIMIT = 50000;
+  if (oldHtml.length + newHtml.length <= DIRECT_EXECUTE_LIMIT) {
+    return execute(oldHtml, newHtml);
+  }
+
+  const oldBlocks = splitTopLevelBlocks(oldHtml);
+  const newBlocks = splitTopLevelBlocks(newHtml);
+  const blockMatches = lcsAlignment(oldBlocks, newBlocks, (a, b) => a === b);
+
+  if (blockMatches.length === 0) {
+    return diffBoundedChunks(oldHtml, newHtml, execute);
+  }
+
+  const diffGap = (oGap: string, nGap: string) => {
+    if (!oGap && !nGap) {
+      return "";
+    }
+    if (!oGap) {
+      return /^\s+$/.test(nGap)
+        ? nGap
+        : `<ins class="diffins diff-block">${nGap}</ins>`;
+    }
+    if (!nGap) {
+      return /^\s+$/.test(oGap)
+        ? ""
+        : `<del class="diffdel diff-block">${oGap}</del>`;
+    }
+    if (oGap.length + nGap.length <= DIRECT_EXECUTE_LIMIT) {
+      return execute(oGap, nGap);
+    }
+    return diffBoundedChunks(oGap, nGap, execute);
+  };
+
+  let out = "";
+  let lastOld = 0;
+  let lastNew = 0;
+
+  for (const m of blockMatches) {
+    const oGap = oldBlocks.slice(lastOld, m.oldIdx).join("");
+    const nGap = newBlocks.slice(lastNew, m.newIdx).join("");
+    out += diffGap(oGap, nGap);
+    out += newBlocks[m.newIdx];
+    lastOld = m.oldIdx + 1;
+    lastNew = m.newIdx + 1;
+  }
+
+  const tailOld = oldBlocks.slice(lastOld).join("");
+  const tailNew = newBlocks.slice(lastNew).join("");
+  out += diffGap(tailOld, tailNew);
+
+  return out;
+}
+
+/**
  * Performs a chunked diff by splitting input into sections and aligning them.
  */
 export function chunkedExecute(
@@ -871,24 +1045,26 @@ export function chunkedExecute(
   newHtml: string,
   execute: (old: string, newVal: string) => string,
 ): string {
-  let oldSections = splitBySections(oldHtml);
-  let newSections = splitBySections(newHtml);
+  const oldSections = splitBySections(oldHtml);
+  const newSections = splitBySections(newHtml);
 
-  // If no sections found (no headers), fall back to splitting by block-level elements
-  let isBlockLevel = false;
-  if (oldSections.length <= 1 && newSections.length <= 1) {
-    oldSections = splitByBlocks(oldHtml);
-    newSections = splitByBlocks(newHtml);
-    isBlockLevel = true;
+  const oldHasHeaders = oldSections.some((s) => s.header !== "");
+  const newHasHeaders = newSections.some((s) => s.header !== "");
+
+  // When only one side has headers (e.g. a heading was added to a headerless doc),
+  // aligning by section headers would either fail completely or split the headerless side
+  // against only the preamble. Delegate directly to top-level block alignment instead.
+  if (oldHasHeaders !== newHasHeaders || (!oldHasHeaders && !newHasHeaders)) {
+    return diffUnmatchedFragment(oldHtml, newHtml, execute);
   }
 
-  // Align by header text, or by exact block content if they are block chunks
+  // Align by header text, and align leading preambles (header === "" on both sides).
   const matches = lcsAlignment(
     oldSections,
     newSections,
     (a, b) => {
-      if (isBlockLevel) {
-        return a.full === b.full;
+      if (a.header === "" && b.header === "") {
+        return true;
       }
       return a.headerText !== "" && a.headerText === b.headerText;
     },
@@ -899,38 +1075,47 @@ export function chunkedExecute(
   let lastNew = 0;
 
   for (const match of matches) {
-    // 1. Handle deleted old sections
-    for (let i = lastOld; i < match.oldIdx; i++) {
-      result += `<del class="diffdel diff-block">${oldSections[i].full}</del>`;
-    }
+    const oldGap = oldSections
+      .slice(lastOld, match.oldIdx)
+      .map((s) => s.full)
+      .join("");
+    const newGap = newSections
+      .slice(lastNew, match.newIdx)
+      .map((s) => s.full)
+      .join("");
+    result += diffUnmatchedFragment(oldGap, newGap, execute);
 
-    // 2. Handle inserted new sections
-    for (let j = lastNew; j < match.newIdx; j++) {
-      result += `<ins class="diffins diff-block">${newSections[j].full}</ins>`;
-    }
-
-    // 3. Diff the matched section
+    // Diff the matched section (including header changes such as h2 -> h3)
     const o = oldSections[match.oldIdx];
     const n = newSections[match.newIdx];
 
     if (o.full === n.full) {
       result += n.full;
     } else {
-      const diffContent = execute(o.content, n.content);
-      result += n.header + diffContent;
+      const diffHeader =
+        o.header === n.header
+          ? n.header
+          : diffUnmatchedFragment(o.header, n.header, execute);
+      const diffContent =
+        o.content === n.content
+          ? n.content
+          : diffUnmatchedFragment(o.content, n.content, execute);
+      result += diffHeader + diffContent;
     }
 
     lastOld = match.oldIdx + 1;
     lastNew = match.newIdx + 1;
   }
 
-  // Handle remaining
-  for (let i = lastOld; i < oldSections.length; i++) {
-    result += `<del class="diffdel diff-block">${oldSections[i].full}</del>`;
-  }
-  for (let j = lastNew; j < newSections.length; j++) {
-    result += `<ins class="diffins diff-block">${newSections[j].full}</ins>`;
-  }
+  const tailOld = oldSections
+    .slice(lastOld)
+    .map((s) => s.full)
+    .join("");
+  const tailNew = newSections
+    .slice(lastNew)
+    .map((s) => s.full)
+    .join("");
+  result += diffUnmatchedFragment(tailOld, tailNew, execute);
 
   return result;
 }
@@ -1264,10 +1449,20 @@ export function flattenDiffNesting(html: string): string {
           subCursor = sTagEnd + 1;
           continue;
         }
+        const sParts = extractBalancedInner(
+          innerHtml,
+          sIdx,
+          sTagEnd,
+          sCloseEnd,
+          sTag.length,
+        );
+        if (!sParts) {
+          subCursor = sCloseEnd;
+          continue;
+        }
         buffer += innerHtml.slice(subCursor, sIdx);
-        const sAttrs = innerHtml.slice(sIdx + 1 + sTag.length, sTagEnd);
-        const sCloseStart = innerHtml.lastIndexOf("</", sCloseEnd - 1);
-        const sInner = innerHtml.slice(sTagEnd + 1, sCloseStart);
+        const sAttrs = sParts.attrs;
+        const sInner = sParts.inner;
         if (sTag === outerTag) {
           appendSameType(sInner, sAttrs, false);
         } else {
@@ -1300,10 +1495,25 @@ export function flattenDiffNesting(html: string): string {
         continue;
       }
 
+      const innerParts = extractBalancedInner(
+        input,
+        idx,
+        tagEnd,
+        closeEnd,
+        tag.length,
+      );
+      if (!innerParts) {
+        buffer += input.slice(cursor, idx);
+        if (tag !== outerTag) {
+          flushBuffer();
+          out.push(input.slice(idx, closeEnd));
+        }
+        cursor = closeEnd;
+        continue;
+      }
       buffer += input.slice(cursor, idx);
-      const attrs = input.slice(idx + 1 + tag.length, tagEnd);
-      const closeStart = input.lastIndexOf("</", closeEnd - 1);
-      const inner = input.slice(tagEnd + 1, closeStart);
+      const attrs = innerParts.attrs;
+      const inner = innerParts.inner;
       const pureWrap = isPureSingleChild(input, idx, closeEnd);
 
       if (tag === outerTag) {
@@ -1346,10 +1556,21 @@ export function flattenDiffNesting(html: string): string {
       cursor = tagEnd + 1;
       continue;
     }
+    const topParts = extractBalancedInner(
+      html,
+      idx,
+      tagEnd,
+      closeEnd,
+      tag.length,
+    );
+    if (!topParts) {
+      topOut.push(html.slice(cursor, closeEnd));
+      cursor = closeEnd;
+      continue;
+    }
     topOut.push(html.slice(cursor, idx));
-    const attrs = html.slice(idx + 1 + tag.length, tagEnd);
-    const closeStart = html.lastIndexOf("</", closeEnd - 1);
-    const inner = html.slice(tagEnd + 1, closeStart);
+    const attrs = topParts.attrs;
+    const inner = topParts.inner;
     if (/<(?:del|ins)(?=[\s>])/i.test(inner)) {
       topOut.push(flattenInside(inner, tag, attrs));
     } else {
@@ -1398,9 +1619,20 @@ export function splitConsolidatedDiffs(html: string): string {
         continue;
       }
 
-      const delCloseStart = html.lastIndexOf("</", delCloseEnd - 1);
-      const delAttrs = html.slice(delIdx + 4, delTagEnd);
-      const delContent = html.slice(delTagEnd + 1, delCloseStart);
+      const delInnerParts = extractBalancedInner(
+        html,
+        delIdx,
+        delTagEnd,
+        delCloseEnd,
+        3,
+      );
+      if (!delInnerParts) {
+        out.push(html.slice(cursor, delCloseEnd));
+        cursor = delCloseEnd;
+        continue;
+      }
+      const delAttrs = delInnerParts.attrs;
+      const delContent = delInnerParts.inner;
 
       const afterDel = html.slice(delCloseEnd);
       const insMatch = afterDel.match(/^(\s*)<ins\b/i);
@@ -1424,9 +1656,20 @@ export function splitConsolidatedDiffs(html: string): string {
         continue;
       }
 
-      const insCloseStart = html.lastIndexOf("</", insCloseEnd - 1);
-      const insAttrs = html.slice(insIdx + 4, insTagEnd);
-      const insContent = html.slice(insTagEnd + 1, insCloseStart);
+      const insInnerParts = extractBalancedInner(
+        html,
+        insIdx,
+        insTagEnd,
+        insCloseEnd,
+        3,
+      );
+      if (!insInnerParts) {
+        out.push(html.slice(cursor, delCloseEnd));
+        cursor = delCloseEnd;
+        continue;
+      }
+      const insAttrs = insInnerParts.attrs;
+      const insContent = insInnerParts.inner;
 
       const delParts = extractTopLevelTagSequence(delContent, blockTagRegex);
       const insParts = extractTopLevelTagSequence(insContent, blockTagRegex);
@@ -1482,9 +1725,20 @@ export function splitConsolidatedDiffs(html: string): string {
         continue;
       }
 
-      const closeStart = result.lastIndexOf("</", closeEnd - 1);
-      const attrs = result.slice(idx + 1 + tagName.length, tagEnd);
-      const content = result.slice(tagEnd + 1, closeStart);
+      const innerParts = extractBalancedInner(
+        result,
+        idx,
+        tagEnd,
+        closeEnd,
+        tagName.length,
+      );
+      if (!innerParts) {
+        out.push(result.slice(cursor, closeEnd));
+        cursor = closeEnd;
+        continue;
+      }
+      const attrs = innerParts.attrs;
+      const content = innerParts.inner;
       const parts = extractTopLevelTagSequence(content, blockTagRegex);
 
       out.push(result.slice(cursor, idx));
@@ -1745,8 +1999,9 @@ export function replaceBalancedTags(
   let result = "";
   let i = 0;
 
-  // Use sticky regex for list containers to avoid substring calls
-  const listRegex = /^<(ol|ul|dl|table)(\s[^>]*)?>/iy;
+  // Use sticky regex (no ^ anchor so lastIndex = i works at any offset) with quote-aware attrs
+  const listRegex =
+    /<(ol|ul|dl|table)(?=\s|>)(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>/iy;
 
   while (i < html.length) {
     if (html.startsWith('<div class="mermaid"', i)) {
@@ -2425,8 +2680,18 @@ export function refineBlockDiffs(
         if (closeEnd === -1) {
           break;
         }
-        const closeStart = resultHtml.lastIndexOf("</", closeEnd - 1);
-        const innerHtml = resultHtml.slice(tagEnd + 1, closeStart);
+        const innerParts = extractBalancedInner(
+          resultHtml,
+          wsEnd,
+          tagEnd,
+          closeEnd,
+          tagName.length,
+        );
+        if (!innerParts) {
+          pos = closeEnd;
+          continue;
+        }
+        const innerHtml = innerParts.inner;
         const parsed = extractCodeBlockFromDiffInner(innerHtml);
         if (parsed) {
           const entry: HunkPreBlock = {
@@ -2539,14 +2804,16 @@ export function refineBlockDiffs(
         break;
       }
 
-      const delTagEnd = resultHtml.indexOf(">", delIdx);
+      const delTagEnd = findOpeningTagEnd(resultHtml, delIdx);
       if (delTagEnd === -1) {
         parts.push(resultHtml.slice(cursor));
         break;
       }
 
       const afterDel = resultHtml.slice(delTagEnd + 1);
-      const tagMatch = afterDel.match(/^(\s*)<([a-z1-6]+)(\s+[^>]*)?>/i);
+      const tagMatch = afterDel.match(
+        /^(\s*)<([a-z1-6]+)(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>/i,
+      );
       if (!tagMatch) {
         parts.push(resultHtml.slice(cursor, delTagEnd + 1));
         cursor = delTagEnd + 1;
@@ -2586,9 +2853,9 @@ export function refineBlockDiffs(
 
       const afterDelClose = resultHtml.slice(delFullEnd);
       const insMatch = afterDelClose.match(
-        /^(\s*)<ins\b([^>]*)>(\s*)<([a-z1-6]+)(\s+[^>]*)?>/i,
+        /^(\s*)<ins\b(?:[^>"']|"[^"]*"|'[^']*')*>(\s*)<([a-z1-6]+)(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>/i,
       );
-      if (!insMatch || insMatch[4].toLowerCase() !== tagName) {
+      if (!insMatch || insMatch[3].toLowerCase() !== tagName) {
         parts.push(resultHtml.slice(cursor, delTagEnd + 1));
         cursor = delTagEnd + 1;
         continue;
@@ -2597,7 +2864,7 @@ export function refineBlockDiffs(
       const insOpenTagIdx =
         delFullEnd +
         insMatch[1].length +
-        insMatch[0].slice(insMatch[1].length).indexOf("<" + insMatch[4]);
+        insMatch[0].slice(insMatch[1].length).indexOf("<" + insMatch[3]);
       const insCloseTagIdx = findClosing(resultHtml, insOpenTagIdx, tagName);
       if (insCloseTagIdx === -1) {
         parts.push(resultHtml.slice(cursor, delTagEnd + 1));
@@ -2615,17 +2882,19 @@ export function refineBlockDiffs(
 
       const insFullEnd = insCloseTagIdx + insCloseMatch[0].length;
 
-      const delInnerStart = resultHtml.indexOf(">", openTagIdx) + 1;
+      const delOpenEnd = findOpeningTagEnd(resultHtml, openTagIdx);
+      const delInnerStart = delOpenEnd === -1 ? 0 : delOpenEnd + 1;
       const delInnerEnd = resultHtml.lastIndexOf("</", closeTagIdx - 1);
-      if (delInnerEnd < delInnerStart) {
+      if (delOpenEnd === -1 || delInnerEnd < delInnerStart) {
         parts.push(resultHtml.slice(cursor, delTagEnd + 1));
         cursor = delTagEnd + 1;
         continue;
       }
 
-      const insInnerStart = resultHtml.indexOf(">", insOpenTagIdx) + 1;
+      const insOpenEnd = findOpeningTagEnd(resultHtml, insOpenTagIdx);
+      const insInnerStart = insOpenEnd === -1 ? 0 : insOpenEnd + 1;
       const insInnerEnd = resultHtml.lastIndexOf("</", insCloseTagIdx - 1);
-      if (insInnerEnd < insInnerStart) {
+      if (insOpenEnd === -1 || insInnerEnd < insInnerStart) {
         parts.push(resultHtml.slice(cursor, delTagEnd + 1));
         cursor = delTagEnd + 1;
         continue;
@@ -2659,7 +2928,7 @@ export function refineBlockDiffs(
               .replace(/&lt;/g, "<")
               .replace(/&gt;/g, ">")
               .replace(/&quot;/g, '"')
-              .replace(/&#39;/g, "'")
+              .replace(/&#0*39;|&#x0*27;|&apos;/gi, "'")
               .replace(/&amp;/g, "&");
 
           const oldCode = unescapeHtml(delInner).trim();
@@ -2674,18 +2943,18 @@ export function refineBlockDiffs(
             const escapedNew = escapeHtml(newMermaid);
 
             const delAttrsMatch = delWrapper.match(
-              /<del[^>]*>\s*<[a-z1-6]+(\s+[^>]*)?>/i,
+              /<del\b(?:[^>"']|"[^"]*"|'[^']*')*>\s*<[a-z1-6]+(\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>/i,
             );
             const delAttrs =
               delAttrsMatch && delAttrsMatch[1] ? delAttrsMatch[1] : "";
             const updatedDelAttrs = delAttrs.replace(
               /data-original-content=(?:"[^"]*"|'[^']*'|[^\s>]+)/i,
-              `data-original-content="${escapedOld}"`,
+              () => `data-original-content="${escapedOld}"`,
             );
 
             const updatedInsAttrs = attributes.replace(
               /data-original-content=(?:"[^"]*"|'[^']*'|[^\s>]+)/i,
-              `data-original-content="${escapedNew}"`,
+              () => `data-original-content="${escapedNew}"`,
             );
 
             replaced = `<del class="diffdel diff-block"><${tagName}${updatedDelAttrs}>\n${escapedOld}\n</${tagName}></del><ins class="diffins diff-block"><${tagName}${updatedInsAttrs}>\n${escapedNew}\n</${tagName}></ins>`;
@@ -3072,8 +3341,20 @@ export function markGhostListItems(html: string): string {
         continue;
       }
 
-      const closeStart = source.lastIndexOf("</", closeEnd - 1);
-      const innerContent = source.slice(tagEnd + 1, closeStart);
+      const innerParts = extractBalancedInner(
+        source,
+        idx,
+        tagEnd,
+        closeEnd,
+        type.length,
+      );
+      if (!innerParts) {
+        out.push(source.slice(cursor, closeEnd));
+        cursor = closeEnd;
+        continue;
+      }
+      const closeStart = innerParts.closeStart;
+      const innerContent = innerParts.inner;
       const seq = extractTopLevelTagSequence(innerContent, innerTagRegex);
       if (seq && seq.length === 1) {
         out.push(source.slice(cursor, idx));
@@ -3166,9 +3447,14 @@ export function markGhostListItems(html: string): string {
         continue;
       }
 
-      const closeStart = result.lastIndexOf("</", closeEnd - 1);
-      const attrs = result.slice(idx + 3, tagEnd);
-      const content = result.slice(tagEnd + 1, closeStart);
+      const liParts = extractBalancedInner(result, idx, tagEnd, closeEnd, 2);
+      if (!liParts) {
+        out.push(result.slice(cursor, closeEnd));
+        cursor = closeEnd;
+        continue;
+      }
+      const attrs = liParts.attrs;
+      const content = liParts.inner;
 
       if (
         attrs.includes('data-all-inserted="true"') ||
@@ -3242,13 +3528,23 @@ export function extractSharedReparentedLists(html: string): string {
         cursor = delTagEnd + 1;
         continue;
       }
-      const delAttrs = prefix.slice(delIdx + 4, delTagEnd);
+      const delParts = extractBalancedInner(
+        prefix,
+        delIdx,
+        delTagEnd,
+        delCloseEnd,
+        3,
+      );
+      if (!delParts) {
+        cursor = delCloseEnd;
+        continue;
+      }
+      const delAttrs = delParts.attrs;
       if (!/class="[^"]*diff-block[^"]*"/i.test(delAttrs)) {
         cursor = delTagEnd + 1;
         continue;
       }
-      const delCloseStart = prefix.lastIndexOf("</", delCloseEnd - 1);
-      const delContent = prefix.slice(delTagEnd + 1, delCloseStart);
+      const delContent = delParts.inner;
       const lists = extractTopLevelTagSequence(delContent, listTagRegex);
       if (lists && lists.length === 1) {
         if (normalizeListFragment(lists[0].full) === normalizedSharedList) {
@@ -3306,9 +3602,19 @@ export function extractSharedReparentedLists(html: string): string {
         cursor = insTagEnd + 1;
         continue;
       }
-      const insAttrs = current.slice(insIdx + 4, insTagEnd);
-      const insCloseStart = current.lastIndexOf("</", insCloseEnd - 1);
-      const insContent = current.slice(insTagEnd + 1, insCloseStart);
+      const insParts = extractBalancedInner(
+        current,
+        insIdx,
+        insTagEnd,
+        insCloseEnd,
+        3,
+      );
+      if (!insParts) {
+        cursor = insCloseEnd;
+        continue;
+      }
+      const insAttrs = insParts.attrs;
+      const insContent = insParts.inner;
       const seq = extractTopLevelTagSequence(insContent, listTagRegex);
       if (!seq) {
         cursor = insTagEnd + 1;
@@ -3561,7 +3867,87 @@ export function fixInvalidNesting(html: string): string {
 
   // 4. Promote internal diffs to block level if they effectively cover the entire content of a block-like element.
   // Use depth-aware findClosing() so nested blocks (e.g. <div><div>...</div></div>) are not cut short at inner close tags.
+  // Also propagate cross-block <ins>/<del> spans across contiguous sibling blocks so closing tags in later blocks are not dropped.
   const blockLikeTags = "p|li|div|h[1-6]|section|dt|dd";
+
+  interface OpenDiffEntry {
+    tag: "ins" | "del";
+    openTag: string;
+  }
+
+  const scanDiffTagStack = (
+    fragment: string,
+    initialStack: OpenDiffEntry[] = [],
+  ): OpenDiffEntry[] => {
+    const stack = [...initialStack];
+    const diffTagRe =
+      /<(ins|del)\b(?:[^>"']|"[^"]*"|'[^']*')*>|<\/(ins|del)\b[^>]*>/gi;
+    let dm: RegExpExecArray | null;
+    while ((dm = diffTagRe.exec(fragment)) !== null) {
+      if (dm[1]) {
+        if (!/\/\s*>$/.test(dm[0])) {
+          stack.push({
+            tag: dm[1].toLowerCase() as "ins" | "del",
+            openTag: dm[0],
+          });
+        }
+      } else if (dm[2]) {
+        const closeTag = dm[2].toLowerCase() as "ins" | "del";
+        const idx = stack.map((e) => e.tag).lastIndexOf(closeTag);
+        if (idx !== -1) {
+          stack.splice(idx);
+        }
+      }
+    }
+    return stack;
+  };
+
+  const hasMatchingClosureInSiblingBlocks = (
+    source: string,
+    startPos: number,
+    unclosedStack: OpenDiffEntry[],
+  ): boolean => {
+    if (unclosedStack.length === 0) {
+      return false;
+    }
+    let pos = startPos;
+    let stack = [...unclosedStack];
+    const siblingBlockRe = new RegExp(
+      `^<(${blockLikeTags})\\b(?:[^>"']|"[^"]*"|'[^']*')*>`,
+      "i",
+    );
+
+    while (pos < source.length && stack.length > 0) {
+      while (pos < source.length && /\s/.test(source[pos])) {
+        pos++;
+      }
+      if (pos >= source.length) {
+        break;
+      }
+      const m = siblingBlockRe.exec(source.slice(pos));
+      if (!m || /\/\s*>$/.test(m[0])) {
+        return false;
+      }
+      const sibEnd = findClosing(source, pos, m[1]);
+      if (sibEnd === -1) {
+        return false;
+      }
+      const sibOpenEnd = pos + m[0].length;
+      const sibCloseStart = source.lastIndexOf("<", sibEnd - 1);
+      if (sibCloseStart < sibOpenEnd) {
+        return false;
+      }
+      const sibContent = source.slice(sibOpenEnd, sibCloseStart);
+      stack = scanDiffTagStack(sibContent, stack);
+      if (stack.length === 0) {
+        return true;
+      }
+      pos = sibEnd;
+    }
+
+    return stack.length === 0;
+  };
+
   const promoteBlockDiffs = (input: string): string => {
     const openBlockLikeRe = new RegExp(
       `<(${blockLikeTags})\\b(?:[^>"']|"[^"]*"|'[^']*')*>`,
@@ -3569,6 +3955,7 @@ export function fixInvalidNesting(html: string): string {
     );
     const parts: string[] = [];
     let cursor = 0;
+    let carriedStack: OpenDiffEntry[] = [];
 
     while (cursor < input.length) {
       openBlockLikeRe.lastIndex = cursor;
@@ -3583,16 +3970,23 @@ export function fixInvalidNesting(html: string): string {
       const openEnd = openStart + openTag.length;
       const tagName = openMatch[1];
 
+      const gap = input.slice(cursor, openStart);
+      if (/\S/.test(gap)) {
+        carriedStack = [];
+      }
+
       // Skip self-closing tags
       if (/\/\s*>$/.test(openTag)) {
-        parts.push(input.slice(cursor, openEnd));
+        carriedStack = [];
+        parts.push(gap, openTag);
         cursor = openEnd;
         continue;
       }
 
       const closeEnd = findClosing(input, openStart, tagName);
       if (closeEnd === -1) {
-        parts.push(input.slice(cursor, openEnd));
+        carriedStack = [];
+        parts.push(gap, openTag);
         cursor = openEnd;
         continue;
       }
@@ -3601,22 +3995,36 @@ export function fixInvalidNesting(html: string): string {
       const closeTag = input.slice(closeStart, closeEnd);
       const content = input.slice(openEnd, closeStart);
 
+      const effectiveContent =
+        carriedStack.length > 0
+          ? carriedStack.map((e) => e.openTag).join("") + content
+          : content;
+
+      const unclosedStack = scanDiffTagStack(effectiveContent);
+      const nextCarriedStack =
+        unclosedStack.length > 0 &&
+        hasMatchingClosureInSiblingBlocks(input, closeEnd, unclosedStack)
+          ? unclosedStack
+          : [];
+
       // ALWAYS balance tags within the block first to prevent leaks
-      const balancedContent = balanceDiffTags(content);
+      const balancedContent = balanceDiffTags(effectiveContent);
 
       // Only promote if the ENTIRE content is wrapped in diff tags,
       // AND they are all of the same type.
       const allIns =
-        balancedContent.replace(/<ins\b[^>]*>([\s\S]*?)<\/ins>/gi, "").trim() ===
-        "";
+        balancedContent
+          .replace(/<ins\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/ins>/gi, "")
+          .trim() === "";
       const allDel =
-        balancedContent.replace(/<del\b[^>]*>([\s\S]*?)<\/del>/gi, "").trim() ===
-        "";
+        balancedContent
+          .replace(/<del\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/del>/gi, "")
+          .trim() === "";
 
-      parts.push(input.slice(cursor, openStart));
+      parts.push(gap);
       if (allIns && !allDel) {
         const inner = balancedContent.replace(
-          /<ins\b[^>]*>([\s\S]*?)<\/ins>/gi,
+          /<ins\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/ins>/gi,
           "$1",
         );
         parts.push(
@@ -3624,7 +4032,7 @@ export function fixInvalidNesting(html: string): string {
         );
       } else if (allDel && !allIns) {
         const inner = balancedContent.replace(
-          /<del\b[^>]*>([\s\S]*?)<\/del>/gi,
+          /<del\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/del>/gi,
           "$1",
         );
         parts.push(
@@ -3633,6 +4041,7 @@ export function fixInvalidNesting(html: string): string {
       } else {
         parts.push(openTag + promoteBlockDiffs(balancedContent) + closeTag);
       }
+      carriedStack = nextCarriedStack;
       cursor = closeEnd;
     }
 
@@ -3681,6 +4090,51 @@ export function createStructuralListContainerDiff(
   return `<del class="diffdel diff-block diff-list-container-change diff-list-container-change-old">${oldList}</del><ins class="diffins diff-block diff-list-container-change diff-list-container-change-new">${newList}</ins>`;
 }
 
+const NON_TEXT_SEMANTIC_TAGS = new Set([
+  "img",
+  "hr",
+  "input",
+  "svg",
+  "video",
+  "audio",
+  "iframe",
+  "canvas",
+  "embed",
+  "object",
+  "picture",
+]);
+
+function stripDiffElements(html: string, type: "ins" | "del"): string {
+  const openRe = new RegExp(`<${type}(?=[\\s/>])`, "gi");
+  const parts: string[] = [];
+  let cursor = 0;
+
+  while (cursor < html.length) {
+    openRe.lastIndex = cursor;
+    const m = openRe.exec(html);
+    if (!m) {
+      parts.push(html.slice(cursor));
+      break;
+    }
+    const idx = m.index;
+    const tagEnd = findOpeningTagEnd(html, idx);
+    if (tagEnd === -1) {
+      parts.push(html.slice(cursor));
+      break;
+    }
+    const closeEnd = findClosing(html, idx, type);
+    if (closeEnd === -1) {
+      parts.push(html.slice(cursor, tagEnd + 1));
+      cursor = tagEnd + 1;
+      continue;
+    }
+    parts.push(html.slice(cursor, idx));
+    cursor = closeEnd;
+  }
+
+  return parts.join("");
+}
+
 export function checkIfAllContentIsWrapped(
   html: string,
   type: "ins" | "del",
@@ -3689,10 +4143,10 @@ export function checkIfAllContentIsWrapped(
     return false;
   }
   const totalText = stripHtmlTags(html).replace(/\s/g, "");
-  const stripped = html.replace(
-    new RegExp(`<${type}[^>]*?>[\\s\\S]*?<\\/${type}>`, "gi"),
-    "",
-  );
+  const stripped = stripDiffElements(html, type);
+  if (hasOpeningTagInSet(stripped, NON_TEXT_SEMANTIC_TAGS)) {
+    return false;
+  }
   const remaining = stripHtmlTags(stripped).replace(/\s/g, "");
   return remaining.length === 0 && totalText.length > 0;
 }

@@ -161,5 +161,18 @@ describe("parseTable", () => {
     const lastRowIdx = diff.indexOf("r-1004");
     assert.ok(deletedIdx > lastRowIdx, "Deleted row must not be sorted before row 1004");
   });
+
+  it("should handle '>' inside quoted attributes and ignore fake cell tags inside tr/span attributes", () => {
+    const html =
+      '<table title="a>b"><tbody>' +
+      '<tr title="<td>" data-note="x>y"><td><span title="<th>">real</span></td></tr>' +
+      "</tbody></table>";
+    const parsed = parseTable(html);
+    assert.strictEqual(parsed.tableAttrs, ' title="a>b"');
+    assert.strictEqual(parsed.rows.length, 1);
+    assert.strictEqual(parsed.rows[0].attrs, ' title="<td>" data-note="x>y"');
+    assert.strictEqual(parsed.rows[0].cells.length, 1);
+    assert.strictEqual(parsed.rows[0].cells[0].html, '<span title="<th>">real</span>');
+  });
 });
 
