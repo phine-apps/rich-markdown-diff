@@ -195,104 +195,149 @@ function replacePairedDiffBlocks(
   onPair: (info: {
     fullMatch: string;
     delBlock: string;
+    delAttrs: string;
+    delContent: string;
     oldTag: string;
     oldAttrs: string;
     oldInner: string;
     oldFull: string;
+    oldElements: BalancedTagMatch[];
     insBlock: string;
+    insAttrs: string;
+    insContent: string;
     newTag: string;
     newAttrs: string;
     newInner: string;
     newFull: string;
+    newElements: BalancedTagMatch[];
   }) => string,
+  options: { allowMultiple?: boolean; allowReversed?: boolean } = {},
 ): string {
+  const { allowMultiple = false, allowReversed = false } = options;
   const parts: string[] = [];
   let cursor = 0;
-  const delRegex = /<del(?=[\s>])/gi;
+  const firstTagRegex = allowReversed ? /<(del|ins)(?=[\s>])/gi : /<(del)(?=[\s>])/gi;
 
   while (cursor < html.length) {
-    delRegex.lastIndex = cursor;
-    const delMatch = delRegex.exec(html);
-    if (!delMatch) {
+    firstTagRegex.lastIndex = cursor;
+    const firstMatch = firstTagRegex.exec(html);
+    if (!firstMatch) {
       parts.push(html.slice(cursor));
       break;
     }
 
-    const delIdx = delMatch.index;
-    const delTagEnd = findOpeningTagEnd(html, delIdx);
-    if (delTagEnd === -1) {
+    const firstIdx = firstMatch.index;
+    const firstKind = firstMatch[1].toLowerCase() as "del" | "ins";
+    const secondKind: "del" | "ins" = firstKind === "del" ? "ins" : "del";
+    const firstTagEnd = findOpeningTagEnd(html, firstIdx);
+    if (firstTagEnd === -1) {
       parts.push(html.slice(cursor));
       break;
     }
 
-    const delFullEnd = findClosing(html, delIdx, "del");
-    if (delFullEnd === -1) {
-      parts.push(html.slice(cursor, delTagEnd + 1));
-      cursor = delTagEnd + 1;
+    const firstFullEnd = findClosing(html, firstIdx, firstKind);
+    if (firstFullEnd === -1) {
+      parts.push(html.slice(cursor, firstTagEnd + 1));
+      cursor = firstTagEnd + 1;
       continue;
     }
 
-    const delCloseStart = html.lastIndexOf("</", delFullEnd - 1);
-    const delContent = html.slice(delTagEnd + 1, delCloseStart);
-    const delElements = extractTopLevelTagSequence(delContent, tagRegex);
-    if (!delElements || delElements.length !== 1) {
-      parts.push(html.slice(cursor, delTagEnd + 1));
-      cursor = delTagEnd + 1;
+    const firstCloseStart = html.lastIndexOf("</", firstFullEnd - 1);
+    const firstAttrs = html.slice(firstIdx + 1 + firstKind.length, firstTagEnd);
+    const firstContent = html.slice(firstTagEnd + 1, firstCloseStart);
+    const firstElements = extractTopLevelTagSequence(firstContent, tagRegex);
+    if (
+      !firstElements ||
+      firstElements.length === 0 ||
+      (!allowMultiple && firstElements.length !== 1)
+    ) {
+      parts.push(html.slice(cursor, firstTagEnd + 1));
+      cursor = firstTagEnd + 1;
       continue;
     }
 
-    const afterDelClose = html.slice(delFullEnd);
-    const insOpenMatch = afterDelClose.match(/^(\s*)<ins(?=[\s>])/i);
-    if (!insOpenMatch) {
-      parts.push(html.slice(cursor, delFullEnd));
-      cursor = delFullEnd;
+    const afterFirstClose = html.slice(firstFullEnd);
+    const secondOpenMatch = afterFirstClose.match(
+      new RegExp(`^(\\s*)<${secondKind}(?=[\\s>])`, "i"),
+    );
+    if (!secondOpenMatch) {
+      parts.push(html.slice(cursor, firstFullEnd));
+      cursor = firstFullEnd;
       continue;
     }
 
-    const insIdx = delFullEnd + insOpenMatch[1].length;
-    const insTagEnd = findOpeningTagEnd(html, insIdx);
-    if (insTagEnd === -1) {
-      parts.push(html.slice(cursor, delFullEnd));
-      cursor = delFullEnd;
+    const secondIdx = firstFullEnd + secondOpenMatch[1].length;
+    const secondTagEnd = findOpeningTagEnd(html, secondIdx);
+    if (secondTagEnd === -1) {
+      parts.push(html.slice(cursor, firstFullEnd));
+      cursor = firstFullEnd;
       continue;
     }
 
-    const insFullEnd = findClosing(html, insIdx, "ins");
-    if (insFullEnd === -1) {
-      parts.push(html.slice(cursor, delFullEnd));
-      cursor = delFullEnd;
+    const secondFullEnd = findClosing(html, secondIdx, secondKind);
+    if (secondFullEnd === -1) {
+      parts.push(html.slice(cursor, firstFullEnd));
+      cursor = firstFullEnd;
       continue;
     }
 
-    const insCloseStart = html.lastIndexOf("</", insFullEnd - 1);
-    const insContent = html.slice(insTagEnd + 1, insCloseStart);
-    const insElements = extractTopLevelTagSequence(insContent, tagRegex);
-    if (!insElements || insElements.length !== 1) {
-      parts.push(html.slice(cursor, delFullEnd));
-      cursor = delFullEnd;
+    // If <ins> is followed by <del><tag>...</del><ins>, prefer pairing <del> with its following <ins>
+    if (firstKind === "ins" && /^\s*<ins(?=[\s>])/i.test(html.slice(secondFullEnd))) {
+      parts.push(html.slice(cursor, firstFullEnd));
+      cursor = firstFullEnd;
       continue;
     }
 
-    const oldEl = delElements[0];
-    const newEl = insElements[0];
+    const secondCloseStart = html.lastIndexOf("</", secondFullEnd - 1);
+    const secondAttrs = html.slice(secondIdx + 1 + secondKind.length, secondTagEnd);
+    const secondContent = html.slice(secondTagEnd + 1, secondCloseStart);
+    const secondElements = extractTopLevelTagSequence(secondContent, tagRegex);
+    if (
+      !secondElements ||
+      secondElements.length === 0 ||
+      (!allowMultiple && secondElements.length !== 1)
+    ) {
+      parts.push(html.slice(cursor, firstFullEnd));
+      cursor = firstFullEnd;
+      continue;
+    }
 
-    parts.push(html.slice(cursor, delIdx));
+    const isDelFirst = firstKind === "del";
+    const delBlock = isDelFirst ? html.slice(firstIdx, firstFullEnd) : html.slice(secondIdx, secondFullEnd);
+    const delAttrs = isDelFirst ? firstAttrs : secondAttrs;
+    const delContent = isDelFirst ? firstContent : secondContent;
+    const oldElements = isDelFirst ? firstElements : secondElements;
+    const insBlock = isDelFirst ? html.slice(secondIdx, secondFullEnd) : html.slice(firstIdx, firstFullEnd);
+    const insAttrs = isDelFirst ? secondAttrs : firstAttrs;
+    const insContent = isDelFirst ? secondContent : firstContent;
+    const newElements = isDelFirst ? secondElements : firstElements;
+
+    const oldEl = oldElements[0];
+    const newEl = newElements[0];
+
+    parts.push(html.slice(cursor, firstIdx));
     parts.push(
       onPair({
-        fullMatch: html.slice(delIdx, insFullEnd),
-        delBlock: html.slice(delIdx, delFullEnd),
+        fullMatch: html.slice(firstIdx, secondFullEnd),
+        delBlock,
+        delAttrs,
+        delContent,
         oldTag: oldEl.tagName,
         oldAttrs: oldEl.attrs,
         oldInner: oldEl.inner,
         oldFull: oldEl.full,
-        insBlock: html.slice(insIdx, insFullEnd),
+        oldElements,
+        insBlock,
+        insAttrs,
+        insContent,
         newTag: newEl.tagName,
         newAttrs: newEl.attrs,
         newInner: newEl.inner,
         newFull: newEl.full,
+        newElements,
       }),
     );
-    cursor = insFullEnd;
+    cursor = secondFullEnd;
   }
 
   return parts.join("");
@@ -1126,68 +1171,194 @@ export function hasDiffNesting(html: string): boolean {
  * causing content to disappear.
  */
 export function flattenDiffNesting(html: string): string {
-  // Fast path: if there is no nesting, return immediately in O(N) time
-  // without executing the nested lookahead regex.
+  // Fast path: if there is no nesting, return immediately in O(N) time.
   if (!hasDiffNesting(html)) {
     return html;
   }
 
-  let result = html;
-  let changed = true;
-  let iterations = 0;
-  const MAX_ITERATIONS = 50;
+  const mergeDiffBlockAttr = (
+    targetAttrs: string,
+    sourceAttrs: string,
+  ): string => {
+    if (
+      !sourceAttrs.includes("diff-block") ||
+      targetAttrs.includes("diff-block")
+    ) {
+      return targetAttrs;
+    }
+    if (targetAttrs.includes('class="')) {
+      return targetAttrs.replace('class="', 'class="diff-block ');
+    }
+    return targetAttrs + ' class="diff-block"';
+  };
 
-  while (changed && iterations++ < MAX_ITERATIONS) {
-    if (!hasDiffNesting(result)) {
-      break;
+  const isPureSingleChild = (
+    input: string,
+    childIdx: number,
+    childEnd: number,
+  ): boolean =>
+    !input.slice(0, childIdx).trim() && !input.slice(childEnd).trim();
+
+  const flattenInside = (
+    input: string,
+    outerTag: "del" | "ins",
+    outerAttrs: string,
+  ): string => {
+    const out: string[] = [];
+    let activeAttrs = outerAttrs;
+    let buffer = "";
+    let cursor = 0;
+    const tagRe = /<(del|ins)(?=[\s>])/gi;
+
+    const flushBuffer = () => {
+      if (!buffer) {
+        return;
+      }
+      if (buffer.trim()) {
+        out.push(`<${outerTag}${activeAttrs}>${buffer}</${outerTag}>`);
+      } else {
+        out.push(buffer);
+      }
+      buffer = "";
+    };
+
+    const appendSameType = (
+      innerHtml: string,
+      innerAttrs: string,
+      pureWrap: boolean,
+    ) => {
+      if (pureWrap) {
+        activeAttrs = mergeDiffBlockAttr(
+          innerAttrs.trim() ? innerAttrs : activeAttrs,
+          innerAttrs.trim() ? activeAttrs : innerAttrs,
+        );
+      } else {
+        activeAttrs = mergeDiffBlockAttr(activeAttrs, innerAttrs);
+      }
+
+      if (!/<(?:del|ins)(?=[\s>])/i.test(innerHtml)) {
+        buffer += innerHtml;
+        return;
+      }
+
+      // Scan nested diff tags inside the unwrapped same-type child
+      let subCursor = 0;
+      const subRe = /<(del|ins)(?=[\s>])/gi;
+      while (subCursor < innerHtml.length) {
+        subRe.lastIndex = subCursor;
+        const sm = subRe.exec(innerHtml);
+        if (!sm) {
+          buffer += innerHtml.slice(subCursor);
+          break;
+        }
+        const sIdx = sm.index;
+        const sTag = sm[1].toLowerCase() as "del" | "ins";
+        const sTagEnd = findOpeningTagEnd(innerHtml, sIdx);
+        if (sTagEnd === -1) {
+          buffer += innerHtml.slice(subCursor);
+          break;
+        }
+        const sCloseEnd = findClosing(innerHtml, sIdx, sTag);
+        if (sCloseEnd === -1) {
+          buffer += innerHtml.slice(subCursor, sTagEnd + 1);
+          subCursor = sTagEnd + 1;
+          continue;
+        }
+        buffer += innerHtml.slice(subCursor, sIdx);
+        const sAttrs = innerHtml.slice(sIdx + 1 + sTag.length, sTagEnd);
+        const sCloseStart = innerHtml.lastIndexOf("</", sCloseEnd - 1);
+        const sInner = innerHtml.slice(sTagEnd + 1, sCloseStart);
+        if (sTag === outerTag) {
+          appendSameType(sInner, sAttrs, false);
+        } else {
+          flushBuffer();
+          out.push(flattenInside(sInner, sTag, sAttrs));
+        }
+        subCursor = sCloseEnd;
+      }
+    };
+
+    while (cursor < input.length) {
+      tagRe.lastIndex = cursor;
+      const m = tagRe.exec(input);
+      if (!m) {
+        buffer += input.slice(cursor);
+        break;
+      }
+
+      const idx = m.index;
+      const tag = m[1].toLowerCase() as "del" | "ins";
+      const tagEnd = findOpeningTagEnd(input, idx);
+      if (tagEnd === -1) {
+        buffer += input.slice(cursor);
+        break;
+      }
+      const closeEnd = findClosing(input, idx, tag);
+      if (closeEnd === -1) {
+        buffer += input.slice(cursor, tagEnd + 1);
+        cursor = tagEnd + 1;
+        continue;
+      }
+
+      buffer += input.slice(cursor, idx);
+      const attrs = input.slice(idx + 1 + tag.length, tagEnd);
+      const closeStart = input.lastIndexOf("</", closeEnd - 1);
+      const inner = input.slice(tagEnd + 1, closeStart);
+      const pureWrap = isPureSingleChild(input, idx, closeEnd);
+
+      if (tag === outerTag) {
+        appendSameType(inner, attrs, pureWrap);
+      } else {
+        const mergedChildAttrs = pureWrap
+          ? mergeDiffBlockAttr(attrs, activeAttrs)
+          : attrs;
+        flushBuffer();
+        out.push(flattenInside(inner, tag, mergedChildAttrs));
+      }
+      cursor = closeEnd;
     }
 
-    const prev = result;
+    flushBuffer();
+    return out.join("");
+  };
 
-    // Pattern: <outer><inner>CONTENT</inner></outer> where outer and inner are same or different types (del/ins)
-    // We use negative lookaheads to ensure we match an innermost diff tag and never span across sibling diff tags.
-    result = result.replace(
-      /<(del|ins)([^>]*)>((?:(?!<\/\1>)[\s\S])*?)<(ins|del)([^>]*)>((?:(?!<\/?(?:ins|del)\b)[\s\S])*?)<\/\4>((?:(?!<\/\1>)[\s\S])*?)<\/\1>/gi,
-      (match, t1, a1, s1, t2, a2, content, s2) => {
-        if (t1.toLowerCase() === t2.toLowerCase()) {
-          // Double wrapping of same type: consolidate them
-          let mergedA = a2;
-          if (a1.includes("diff-block") && !a2.includes("diff-block")) {
-            if (mergedA.includes('class="')) {
-              mergedA = mergedA.replace('class="', 'class="diff-block ');
-            } else {
-              mergedA += ' class="diff-block"';
-            }
-          }
-          return s1 + `<${t1}${mergedA}>${content}</${t1}>` + s2;
-        }
+  const topOut: string[] = [];
+  let cursor = 0;
+  const topRe = /<(del|ins)(?=[\s>])/gi;
 
-        // Opposite types: unwrap or split to ensure visibility in one of the panes
-        if (!s1.trim() && !s2.trim()) {
-          // Case 1: Purely wrapped. Unwrap outer and merge attributes (e.g. diff-block)
-          let mergedA = a2;
-          if (a1.includes("diff-block") && !a2.includes("diff-block")) {
-            if (mergedA.includes('class="')) {
-              mergedA = mergedA.replace('class="', 'class="diff-block ');
-            } else {
-              mergedA += ' class="diff-block"';
-            }
-          }
-          return s1 + `<${t2}${mergedA}>${content}</${t2}>` + s2;
-        } else {
-          // Case 2: Mixed content. Split outer tag so inner remains visible.
-          // <del>A <ins>B</ins> C</del> -> <del>A </del><ins>B</ins><del> C</del>
-          const p1 = s1.trim() ? `<${t1}${a1}>${s1}</${t1}>` : s1;
-          const p2 = s2.trim() ? `<${t1}${a1}>${s2}</${t1}>` : s2;
-          return p1 + `<${t2}${a2}>${content}</${t2}>` + p2;
-        }
-      },
-    );
-
-    changed = result !== prev;
+  while (cursor < html.length) {
+    topRe.lastIndex = cursor;
+    const m = topRe.exec(html);
+    if (!m) {
+      topOut.push(html.slice(cursor));
+      break;
+    }
+    const idx = m.index;
+    const tag = m[1].toLowerCase() as "del" | "ins";
+    const tagEnd = findOpeningTagEnd(html, idx);
+    if (tagEnd === -1) {
+      topOut.push(html.slice(cursor));
+      break;
+    }
+    const closeEnd = findClosing(html, idx, tag);
+    if (closeEnd === -1) {
+      topOut.push(html.slice(cursor, tagEnd + 1));
+      cursor = tagEnd + 1;
+      continue;
+    }
+    topOut.push(html.slice(cursor, idx));
+    const attrs = html.slice(idx + 1 + tag.length, tagEnd);
+    const closeStart = html.lastIndexOf("</", closeEnd - 1);
+    const inner = html.slice(tagEnd + 1, closeStart);
+    if (/<(?:del|ins)(?=[\s>])/i.test(inner)) {
+      topOut.push(flattenInside(inner, tag, attrs));
+    } else {
+      topOut.push(html.slice(idx, closeEnd));
+    }
+    cursor = closeEnd;
   }
 
-  return result;
+  return topOut.join("");
 }
 
 /**
@@ -2019,42 +2190,38 @@ export function refineBlockDiffs(
     },
   );
 
-  const footnoteBundleRegex =
-    /<del\b([^>]*)>\s*([\s\S]*?)\s*<\/del>\s*<ins\b([^>]*)>\s*([\s\S]*?)\s*<\/ins>/gi;
-  const footnoteItemRegex = /<li[^>]*>[\s\S]*?<\/li>/gi;
   const getFootnoteId = (itemHtml: string) => {
     const id = itemHtml.match(/\bid=["']([^"']+)["']/i)?.[1] ?? null;
     return id ? id.replace(/-(old|new)-/, "-") : id;
   };
 
-  resultHtml = resultHtml.replace(
-    footnoteBundleRegex,
-    (match, delAttrs, oldBundle, insAttrs, newBundle) => {
-      // Must not match list container change diffs or non-li bundles
+  resultHtml = replacePairedDiffBlocks(
+    resultHtml,
+    /^<(li)(?=[\s/>])/i,
+    ({
+      fullMatch,
+      delAttrs,
+      delContent,
+      oldElements,
+      insAttrs,
+      insContent,
+      newElements,
+    }) => {
+      // Must not match list container change diffs or bundles with nested block elements
       if (
         delAttrs.includes("diff-list-container-change") ||
-        insAttrs.includes("diff-list-container-change")
+        insAttrs.includes("diff-list-container-change") ||
+        /<(?:ul|ol|dl|table|pre|h[1-6])\b/i.test(delContent) ||
+        /<(?:ul|ol|dl|table|pre|h[1-6])\b/i.test(insContent)
       ) {
-        return match;
-      }
-      const trimmedOld = oldBundle.trim();
-      const trimmedNew = newBundle.trim();
-      if (
-        !trimmedOld.startsWith("<li") ||
-        !trimmedOld.endsWith("</li>") ||
-        !trimmedNew.startsWith("<li") ||
-        !trimmedNew.endsWith("</li>") ||
-        /<(?:ul|ol|dl|table|pre|h[1-6])\b/i.test(oldBundle) ||
-        /<(?:ul|ol|dl|table|pre|h[1-6])\b/i.test(newBundle)
-      ) {
-        return match;
+        return fullMatch;
       }
 
-      const oldFootnotes = oldBundle.match(footnoteItemRegex) || [];
-      const newFootnotes = newBundle.match(footnoteItemRegex) || [];
+      const oldFootnotes = oldElements.map((el) => el.full);
+      const newFootnotes = newElements.map((el) => el.full);
 
       if (oldFootnotes.length === 0 || newFootnotes.length === 0) {
-        return match;
+        return fullMatch;
       }
 
       const usedOldFootnotes = new Set<number>();
@@ -2139,29 +2306,20 @@ export function refineBlockDiffs(
 
       return res;
     },
+    { allowMultiple: true },
   );
 
-  const headingRegex =
-    /<(del|ins)[^>]*>\s*<(h[1-6])([^>]*)>([\s\S]*?)<\/\2>\s*<\/\1>\s*<(ins|del)[^>]*>\s*<(h[1-6])([^>]*)>([\s\S]*?)<\/\6>\s*<\/\5>/gi;
-
-  resultHtml = resultHtml.replace(
-    headingRegex,
-    (match, outer1, tag1, attrs1, content1, outer2, tag2, attrs2, content2) => {
-      if (tag1.toLowerCase() !== tag2.toLowerCase()) {
-        return match;
+  resultHtml = replacePairedDiffBlocks(
+    resultHtml,
+    /^<(h[1-6])(?=[\s/>])/i,
+    ({ fullMatch, oldTag, oldInner, newTag, newAttrs, newInner }) => {
+      if (oldTag.toLowerCase() !== newTag.toLowerCase()) {
+        return fullMatch;
       }
-      if (outer1.toLowerCase() === outer2.toLowerCase()) {
-        return match;
-      }
-      // Re-run the diff on the inner content to restore granularity
-      const oldInner = outer1.toLowerCase() === "del" ? content1 : content2;
-      const newInner = outer1.toLowerCase() === "ins" ? content1 : content2;
-      const newTag = outer1.toLowerCase() === "ins" ? tag1 : tag2;
-      const newAttrs = outer1.toLowerCase() === "ins" ? attrs1 : attrs2;
-
       const innerDiff = execute(oldInner, newInner);
       return `<${newTag}${newAttrs}>${innerDiff}</${newTag}>`;
     },
+    { allowReversed: true },
   );
 
   // NOTE: We must pass tokenizeCodeBlocks: false here.
@@ -3120,150 +3278,108 @@ export function extractSharedReparentedLists(html: string): string {
     return matchedDeletedWrapper;
   };
 
-  let result = html;
-  const matches: {
-    index: number;
-    fullMatch: string;
-    insertedAttrs: string;
-    newParentList: string;
-    sharedList: string;
-  }[] = [];
-
-  {
+  const applyReparentedPass = (
+    input: string,
+    includeTrailingEmptyIns: boolean,
+    matchInsSequence: (
+      seq: BalancedTagMatch[],
+      insAttrs: string,
+    ) => { sharedList: string; buildReplacement: () => string } | null,
+  ): string => {
+    let current = input;
     let cursor = 0;
     const insRegex = /<ins\b/gi;
-    while (cursor < result.length) {
+
+    while (cursor < current.length) {
       insRegex.lastIndex = cursor;
-      const im = insRegex.exec(result);
+      const im = insRegex.exec(current);
       if (!im) {
         break;
       }
       const insIdx = im.index;
-      const insTagEnd = findOpeningTagEnd(result, insIdx);
+      const insTagEnd = findOpeningTagEnd(current, insIdx);
       if (insTagEnd === -1) {
         break;
       }
-      const insCloseEnd = findClosing(result, insIdx, "ins");
+      const insCloseEnd = findClosing(current, insIdx, "ins");
       if (insCloseEnd === -1) {
         cursor = insTagEnd + 1;
         continue;
       }
-      const insAttrs = result.slice(insIdx + 4, insTagEnd);
-      const insCloseStart = result.lastIndexOf("</", insCloseEnd - 1);
-      const insContent = result.slice(insTagEnd + 1, insCloseStart);
+      const insAttrs = current.slice(insIdx + 4, insTagEnd);
+      const insCloseStart = current.lastIndexOf("</", insCloseEnd - 1);
+      const insContent = current.slice(insTagEnd + 1, insCloseStart);
       const seq = extractTopLevelTagSequence(insContent, listTagRegex);
-      if (seq && seq.length === 2 && /^\s*<li\b/i.test(seq[0].inner)) {
-        let matchEnd = insCloseEnd;
-        const trailingEmptyMatch = result
+      if (!seq) {
+        cursor = insTagEnd + 1;
+        continue;
+      }
+      const parsed = matchInsSequence(seq, insAttrs);
+      if (!parsed) {
+        cursor = insTagEnd + 1;
+        continue;
+      }
+
+      let matchEnd = insCloseEnd;
+      if (includeTrailingEmptyIns) {
+        const trailingEmptyMatch = current
           .slice(insCloseEnd)
           .match(/^(?:\s*<ins[^>]*>\s*<\/ins>\s*)*/i);
         if (trailingEmptyMatch) {
           matchEnd = insCloseEnd + trailingEmptyMatch[0].length;
         }
-        matches.push({
-          index: insIdx,
-          fullMatch: result.slice(insIdx, matchEnd),
-          insertedAttrs: insAttrs,
-          newParentList: seq[0].full,
-          sharedList: seq[1].full,
-        });
+      }
+
+      const normalizedSharedList = normalizeListFragment(parsed.sharedList);
+      const matchedDeleted = findMatchingDeletedNestedListWrapper(
+        current,
+        insIdx,
+        normalizedSharedList,
+      );
+      if (!matchedDeleted) {
         cursor = matchEnd;
         continue;
       }
-      cursor = insTagEnd + 1;
-    }
-  }
 
-  // Iterate backwards so indices to the left remain stable
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const { index, fullMatch, insertedAttrs, newParentList, sharedList } = matches[i];
-    const normalizedSharedList = normalizeListFragment(sharedList);
-    
-    // Search for deleted wrapper in result BEFORE index
-    const matchedDeleted = findMatchingDeletedNestedListWrapper(
-      result,
-      index,
-      normalizedSharedList,
-    );
-    if (!matchedDeleted) {
-      continue;
-    }
-    
-    // Replace both matchedDeletedWrapper and the fullMatch in result using precise slices
-    // Since matchedDeleted.index < index, we can safely slice
-    const beforeDeleted = result.slice(0, matchedDeleted.index);
-    const betweenDeletedAndMatch = result.slice(
-      matchedDeleted.index + matchedDeleted.wrapper.length,
-      index,
-    );
-    const afterMatch = result.slice(index + fullMatch.length);
-    
-    const replacement = `<ins${insertedAttrs}>${newParentList}</ins>\n${sharedList}`;
-    result = beforeDeleted + betweenDeletedAndMatch + replacement + afterMatch;
-  }
+      const beforeDeleted = current.slice(0, matchedDeleted.index);
+      const betweenDeletedAndMatch = current.slice(
+        matchedDeleted.index + matchedDeleted.wrapper.length,
+        insIdx,
+      );
+      const afterMatch = current.slice(matchEnd);
+      const replacement = parsed.buildReplacement();
 
-  const matches2: {
-    index: number;
-    fullMatch: string;
-    sharedList: string;
-  }[] = [];
-  {
-    let cursor = 0;
-    const insRegex = /<ins\b/gi;
-    while (cursor < result.length) {
-      insRegex.lastIndex = cursor;
-      const im = insRegex.exec(result);
-      if (!im) {
-        break;
-      }
-      const insIdx = im.index;
-      const insTagEnd = findOpeningTagEnd(result, insIdx);
-      if (insTagEnd === -1) {
-        break;
-      }
-      const insCloseEnd = findClosing(result, insIdx, "ins");
-      if (insCloseEnd === -1) {
-        cursor = insTagEnd + 1;
-        continue;
-      }
-      const insCloseStart = result.lastIndexOf("</", insCloseEnd - 1);
-      const insContent = result.slice(insTagEnd + 1, insCloseStart);
-      const seq = extractTopLevelTagSequence(insContent, listTagRegex);
-      if (seq && seq.length === 1) {
-        matches2.push({
-          index: insIdx,
-          fullMatch: result.slice(insIdx, insCloseEnd),
-          sharedList: seq[0].full,
-        });
-        cursor = insCloseEnd;
-        continue;
-      }
-      cursor = insTagEnd + 1;
+      current =
+        beforeDeleted + betweenDeletedAndMatch + replacement + afterMatch;
+      cursor =
+        beforeDeleted.length +
+        betweenDeletedAndMatch.length +
+        replacement.length;
     }
-  }
 
-  for (let i = matches2.length - 1; i >= 0; i--) {
-    const { index, fullMatch, sharedList } = matches2[i];
-    const normalizedSharedList = normalizeListFragment(sharedList);
-    
-    const matchedDeleted = findMatchingDeletedNestedListWrapper(
-      result,
-      index,
-      normalizedSharedList,
-    );
-    if (!matchedDeleted) {
-      continue;
+    return current;
+  };
+
+  let result = applyReparentedPass(html, true, (seq, insAttrs) => {
+    if (seq.length === 2 && /^\s*<li\b/i.test(seq[0].inner)) {
+      return {
+        sharedList: seq[1].full,
+        buildReplacement: () =>
+          `<ins${insAttrs}>${seq[0].full}</ins>\n${seq[1].full}`,
+      };
     }
-    
-    const beforeDeleted = result.slice(0, matchedDeleted.index);
-    const betweenDeletedAndMatch = result.slice(
-      matchedDeleted.index + matchedDeleted.wrapper.length,
-      index,
-    );
-    const afterMatch = result.slice(index + fullMatch.length);
-    
-    result = beforeDeleted + betweenDeletedAndMatch + sharedList + afterMatch;
-  }
+    return null;
+  });
+
+  result = applyReparentedPass(result, false, (seq) => {
+    if (seq.length === 1) {
+      return {
+        sharedList: seq[0].full,
+        buildReplacement: () => seq[0].full,
+      };
+    }
+    return null;
+  });
 
   return result;
 }
@@ -3320,8 +3436,12 @@ export function fixInvalidNesting(html: string): string {
 
       parts.push(fixed.slice(cursor, idx));
       if (hasOpenSup) {
+        const openInsMatches = candidateInnerLower.match(/<ins\b/g);
+        const openInsCount = openInsMatches ? openInsMatches.length : 0;
         if (/\bdiffmod\b|<del\b/i.test(inner)) {
           parts.push(`<ins class="mod">${inner}</ins></sup>`);
+        } else if (openInsCount > 0 && openInsCount === closeInsCount) {
+          parts.push(`${inner}</sup>`);
         } else {
           parts.push(fixed.slice(idx, supCloseIdx + 6));
         }
@@ -3379,16 +3499,31 @@ export function fixInvalidNesting(html: string): string {
     },
   );
 
-  // 2. Remove redundant nested diff tags (e.g., <ins><ins>...</ins></ins>)
-  fixed = fixed.replace(
-    /<(ins|del)\b[^>]*>(\s*)<\1\b[^>]*>([\s\S]*?)<\/\1>(\s*)<\/\1>/gi,
-    (m, tag, s1, content, s2) => {
-      const cls = tag === "ins" ? "diffins" : "diffdel";
-      return `<${tag} class="${cls}">${s1}${content}${s2}</${tag}>`;
-    },
-  );
+  // 2. Remove redundant nested diff tags (e.g., <ins><ins>...</ins></ins>) without crossing tag boundaries
+  if (hasDiffNesting(fixed)) {
+    const redundantDiffPattern =
+      /<(ins|del)\b([^>]*)>(\s*)<\1\b([^>]*)>((?:(?!<\/?\1\b)[\s\S])*?)<\/\1>(\s*)<\/\1>/gi;
+    let step2Iterations = 0;
+    while (hasDiffNesting(fixed) && step2Iterations++ < 20) {
+      const prev = fixed;
+      fixed = fixed.replace(
+        redundantDiffPattern,
+        (_m, tag, a1, s1, a2, content, s2) => {
+          const baseCls = tag.toLowerCase() === "ins" ? "diffins" : "diffdel";
+          const hasBlock =
+            /\bdiff-block\b/i.test(a1) || /\bdiff-block\b/i.test(a2);
+          const cls = hasBlock ? `${baseCls} diff-block` : baseCls;
+          return `<${tag} class="${cls}">${s1}${content}${s2}</${tag}>`;
+        },
+      );
+      if (fixed === prev) {
+        break;
+      }
+    }
+  }
 
   // 3. Fix cases where an inline tag is opened outside and closed inside (reversed)
+  // Keep c1 (unchanged text between <itag> and <dtag>) outside the diff wrapper.
   const reversePattern = new RegExp(
     `<(${inlineTags})\\b([^>]*?)>${noBlockOrDiff}<(ins|del)\\b([^>]*?)>${noBlockOrDiff}<\\/\\1>${noBlockOrDiff}<\\/\\4>`,
     "gi",
@@ -3410,8 +3545,17 @@ export function fixInvalidNesting(html: string): string {
       ) {
         return match;
       }
-      const dclass = dtag === "ins" ? "diffins" : "diffdel";
-      return `<${dtag} class="${dclass}">${c1}<${itag}${iattrs}>${c2}</${itag}>${c3}</${dtag}>`;
+      const dclass = dtag.toLowerCase() === "ins" ? "diffins" : "diffdel";
+      const dOpenAttrs = dattrs.trim() ? dattrs : ` class="${dclass}"`;
+      const openInline = `<${itag}${iattrs}>`;
+      const closeInline = `</${itag}>`;
+      if (!c2.trim()) {
+        return `${openInline}${c1}${c2}${closeInline}<${dtag}${dOpenAttrs}>${c3}</${dtag}>`;
+      }
+      if (!c3.trim()) {
+        return `${openInline}${c1}<${dtag}${dOpenAttrs}>${c2}${c3}</${dtag}>${closeInline}`;
+      }
+      return `${openInline}${c1}<${dtag}${dOpenAttrs}>${c2}</${dtag}>${closeInline}<${dtag}${dOpenAttrs}>${c3}</${dtag}>`;
     },
   );
 

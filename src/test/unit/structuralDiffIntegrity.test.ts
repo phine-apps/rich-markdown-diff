@@ -6,7 +6,9 @@ import {
   consolidateBlockDiffs,
   extractSharedReparentedLists,
   fixInvalidNesting,
+  flattenDiffNesting,
   markGhostListItems,
+  refineBlockDiffs,
   splitConsolidatedDiffs,
 } from "../../markdown/structuralDiff";
 
@@ -214,6 +216,104 @@ describe("Structural Diff HTML Integrity", () => {
       const { html } = provider.computeDiff(oldMd, newMd);
       assert.ok(areHtmlTagsBalanced(html), `Tags must stay balanced: ${html}`);
       assert.ok(html.includes("Inner") && html.includes("NewCell"));
+    });
+  });
+
+  describe("boundary integrity and nesting regression guards", () => {
+    it("refineBlockDiffs does not swallow unchanged blocks across unmatched headings", () => {
+      const input =
+        "<del><h1>First</h1></del><p>Unchanged</p><del><h1>Second</h1></del><ins><h1>Second2</h1></ins>";
+      const result = refineBlockDiffs(input, (o, n) => `${o}|${n}`);
+      assert.ok(areHtmlTagsBalanced(result), `Tags must stay balanced: ${result}`);
+      assert.strictEqual(
+        result,
+        "<del><h1>First</h1></del><p>Unchanged</p><h1>Second|Second2</h1>",
+      );
+    });
+
+    it("refineBlockDiffs does not drop unchanged <p> blocks between footnote/list diff items and runs in linear time", () => {
+      const input =
+        "<del><li>Item 1</li></del><p>Unchanged</p><del><li>Item 2</li></del><ins><li>Item 3</li></ins>";
+      const result = refineBlockDiffs(input, (o, n) => `${o}|${n}`);
+      assert.ok(areHtmlTagsBalanced(result), `Tags must stay balanced: ${result}`);
+      assert.strictEqual(
+        result,
+        "<del><li>Item 1</li></del><p>Unchanged</p><li>Item 2</li>|<li>Item 3</li>",
+      );
+
+      const largeInput = "<del><li>Item</li></del><p>Unchanged</p>".repeat(2000);
+      const start = Date.now();
+      const largeResult = refineBlockDiffs(largeInput, (o, n) => `${o}|${n}`);
+      const elapsed = Date.now() - start;
+      assert.strictEqual(largeResult, largeInput);
+      assert.ok(
+        elapsed < 100,
+        `refineBlockDiffs took ${elapsed}ms on 2000 unmatched items (expected linear time < 100ms)`,
+      );
+    });
+
+    it("flattenDiffNesting preserves diff wrappers on surrounding text when same-type tags nest", () => {
+      const inlineNested = "<del>Hello <del>world</del> goodbye</del>";
+      const inlineResult = flattenDiffNesting(inlineNested);
+      assert.ok(areHtmlTagsBalanced(inlineResult));
+      assert.strictEqual(inlineResult, "<del>Hello world goodbye</del>");
+
+      const blockNested =
+        '<del class="diffdel diff-block"><p>Hello <del>world</del> goodbye</p></del>';
+      const blockResult = flattenDiffNesting(blockNested);
+      assert.ok(areHtmlTagsBalanced(blockResult));
+      assert.strictEqual(
+        blockResult,
+        '<del class="diffdel diff-block"><p>Hello world goodbye</p></del>',
+      );
+    });
+
+    it("fixInvalidNesting Step 2 does not cross </ins> boundaries across unchanged blocks", () => {
+      const input =
+        "<ins><ins>A</ins> changed</ins> <p>UNCHANGED</p> <ins><ins>C</ins></ins>";
+      const result = fixInvalidNesting(input);
+      assert.ok(areHtmlTagsBalanced(result), `Tags must stay balanced: ${result}`);
+      assert.strictEqual(
+        result,
+        '<ins><ins>A</ins> changed</ins> <p>UNCHANGED</p> <ins class="diffins">C</ins>',
+      );
+    });
+
+    it("fixInvalidNesting Step 3 keeps unchanged prefix text outside diff tags when crossed inline tags contain inner elements", () => {
+      const input = "<p><strong>Keep <del><em>x</em></strong> tail</del></p>";
+      const result = fixInvalidNesting(input);
+      assert.ok(areHtmlTagsBalanced(result), `Tags must stay balanced: ${result}`);
+      assert.strictEqual(
+        result,
+        '<p><strong>Keep <del class="diffdel"><em>x</em></del></strong><del class="diffdel"> tail</del></p>',
+      );
+    });
+
+    it("extractSharedReparentedLists handles multiple preceding deleted wrappers without shifting indices", () => {
+      const pass1Input =
+        '<del class="diff-block"><ul><li>Shared1</li></ul></del>' +
+        '<del class="diff-block"><ul><li>Shared2</li></ul></del>' +
+        "<ins><ul><li>P1</li></ul><ul><li>Shared1</li></ul></ins>" +
+        "<ins><ul><li>P2</li></ul><ul><li>Shared2</li></ul></ins>";
+      const pass1Result = extractSharedReparentedLists(pass1Input);
+      assert.ok(areHtmlTagsBalanced(pass1Result), `Tags must stay balanced: ${pass1Result}`);
+      assert.strictEqual(
+        pass1Result,
+        "<ins><ul><li>P1</li></ul></ins>\n<ul><li>Shared1</li></ul>" +
+          "<ins><ul><li>P2</li></ul></ins>\n<ul><li>Shared2</li></ul>",
+      );
+
+      const pass2Input =
+        '<del class="diff-block"><ul><li>Shared1</li></ul></del>' +
+        '<del class="diff-block"><ul><li>Shared2</li></ul></del>' +
+        "<ins><ul><li>Shared1</li></ul></ins>" +
+        "<ins><ul><li>Shared2</li></ul></ins>";
+      const pass2Result = extractSharedReparentedLists(pass2Input);
+      assert.ok(areHtmlTagsBalanced(pass2Result), `Tags must stay balanced: ${pass2Result}`);
+      assert.strictEqual(
+        pass2Result,
+        "<ul><li>Shared1</li></ul><ul><li>Shared2</li></ul>",
+      );
     });
   });
 });
