@@ -256,28 +256,55 @@ export async function prepareExportHtml(
 
   let html = rawHtml;
 
-  // 1. Replace Highlight.js and Mermaid CDN scripts/styles
-  html = html
-    .replace(
-      /href="[^"]*github\.min\.css[^"]*"/i,
-      `href="${hljsLightCdn}"`,
-    )
-    .replace(
-      /href="[^"]*github-dark\.min\.css[^"]*"/i,
-      `href="${hljsDarkCdn}"`,
-    )
-    .replace(
-      /src="[^"]*mermaid\.min\.js[^"]*"/i,
-      `src="${mermaidCdn}"`,
-    );
-
-  // 2. Adjust Content-Security-Policy for standalone browser execution
-  // Replace strict webview CSP with a safe standalone CSP allowing CDN and data: URIs
+  // 1 & 2. Replace Highlight.js, Mermaid CDN scripts/styles, and CSP strictly within <head>
+  // (or before <body> for fragments without <head>) so Markdown body links/code referencing
+  // github.min.css or mermaid.min.js are never rewritten.
   const standaloneCsp = `<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' https: data: blob:; img-src 'self' https: data: blob:; font-src 'self' https: data:; style-src 'self' 'unsafe-inline' https: data:; script-src 'self' 'unsafe-inline' https:;">`;
-  html = html.replace(
-    /<meta\s+http-equiv="Content-Security-Policy"[^>]*>/i,
-    standaloneCsp,
-  );
+
+  const rewriteHeadSection = (segment: string): string =>
+    segment
+      .replace(
+        /(<link\b[^>]*\bhref=")[^"]*github\.min\.css[^"]*(")/i,
+        `$1${hljsLightCdn}$2`,
+      )
+      .replace(
+        /(<link\b[^>]*\bhref=")[^"]*github-dark\.min\.css[^"]*(")/i,
+        `$1${hljsDarkCdn}$2`,
+      )
+      .replace(
+        /(<script\b[^>]*\bsrc=")[^"]*mermaid\.min\.js[^"]*(")/i,
+        `$1${mermaidCdn}$2`,
+      )
+      .replace(
+        /<meta\s+http-equiv="Content-Security-Policy"[^>]*>/i,
+        standaloneCsp,
+      );
+
+  const headOpenMatch = html.match(/<head\b[^>]*>/i);
+  const headCloseMatch = html.match(/<\/\s*head\b[^>]*>/i);
+  if (
+    headOpenMatch &&
+    headCloseMatch &&
+    headOpenMatch.index !== undefined &&
+    headCloseMatch.index !== undefined &&
+    headCloseMatch.index > headOpenMatch.index
+  ) {
+    const headStart = headOpenMatch.index;
+    const headEnd = headCloseMatch.index + headCloseMatch[0].length;
+    html =
+      html.slice(0, headStart) +
+      rewriteHeadSection(html.slice(headStart, headEnd)) +
+      html.slice(headEnd);
+  } else {
+    const bodyOpenMatch = html.match(/<body\b[^>]*>/i);
+    if (bodyOpenMatch && bodyOpenMatch.index !== undefined) {
+      html =
+        rewriteHeadSection(html.slice(0, bodyOpenMatch.index)) +
+        html.slice(bodyOpenMatch.index);
+    } else {
+      html = rewriteHeadSection(html);
+    }
+  }
 
   // 3. Find and replace all local image URLs and asset URLs with Base64 Data URIs
   // Targets:

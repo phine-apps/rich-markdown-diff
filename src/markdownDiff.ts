@@ -206,15 +206,23 @@ function safeParseMatter(markdown: string): {
 }
 
 function getLineOffset(original: string, content: string): number {
-  if (!original || !content) {
+  if (!original || !content || original === content) {
     return 0;
   }
+  // gray-matter returns the exact trailing slice after the frontmatter block,
+  // so checking endsWith avoids frontmatter substring collisions and handles all
+  // language specifiers (---json, ---yaml) and closing delimiter whitespace accurately.
+  if (original.endsWith(content)) {
+    const prefix = original.slice(0, original.length - content.length);
+    return prefix.split(/\r?\n/).length - 1;
+  }
   let searchStartIndex = 0;
-  // If frontmatter is present at the beginning of the file, skip past the frontmatter block
-  // to prevent matching substrings inside the frontmatter values (collision defense).
-  // Supports optional UTF-8 BOM, empty frontmatter, and matching closing delimiters.
+  // Fallback: if frontmatter is present at the beginning of the file, skip past the
+  // frontmatter block to prevent matching substrings inside frontmatter values.
+  // Supports optional UTF-8 BOM, language tags (e.g. ---json, ---yaml), empty frontmatter,
+  // and closing delimiters with or without trailing horizontal whitespace.
   const fmMatch = original.match(
-    /^\uFEFF?(---|\+\+\+|;---;)[ \t]*(?:\r?\n[\s\S]*?)?\r?\n\1[ \t]*(?:\r?\n|$)/,
+    /^\uFEFF?(---|\+\+\+|;---;)[a-zA-Z0-9_-]*[ \t]*(?:\r?\n[\s\S]*?)?\r?\n\1(?:\r?\n|(?=[ \t]*(?:\r?\n|$)))/,
   );
   if (fmMatch) {
     searchStartIndex = fmMatch[0].length;
@@ -283,9 +291,10 @@ export class MarkdownDiffProvider {
     const newMatter = safeParseMatter(newMarkdown);
 
     const isMarp = !!(oldMatter.data.marp || newMatter.data.marp);
+    const useMarp = isMarp && Boolean(this.marp);
 
-    const oldLineOffset = isMarp ? 0 : getLineOffset(oldMarkdown, oldMatter.content);
-    const newLineOffset = isMarp
+    const oldLineOffset = useMarp ? 0 : getLineOffset(oldMarkdown, oldMatter.content);
+    const newLineOffset = useMarp
       ? 0
       : (options.newLineOffset ?? 0) + getLineOffset(newMarkdown, newMatter.content);
 
@@ -304,7 +313,7 @@ export class MarkdownDiffProvider {
       docId: "new",
       lineOffset: newLineOffset,
     };
-    if (isMarp && this.marp) {
+    if (useMarp) {
       const { html: oHtml, css: cssOld } = this.marp.render(
         oldMarkdown,
         envOld,

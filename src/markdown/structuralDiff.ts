@@ -427,11 +427,15 @@ export function executeWithFullPipeline(
 
   if (oldM.length + newM.length > CHUNK_THRESHOLD) {
     diff = chunkedExecute(oldM, newM, execute);
+    // Repair upstream htmldiff-js <sup> missing </ins> bug BEFORE restoring attributes
+    // so restoreBlockAttributes's tagStack does not stay stuck in inIns=true and drift oldCounters.
+    diff = repairHtmldiffSupBug(diff);
     // Restore the original attributes into the diff IMMEDIATELY after chunked diffing
     // to ensure all segments (including those that bypassed the callback) are restored.
     diff = restoreBlockAttributes(diff, oldPools, newPools, sharedToken);
   } else {
     diff = execute(oldM, newM);
+    diff = repairHtmldiffSupBug(diff);
     // Restore the original attributes into the diff IMMEDIATELY after htmldiff
     // to prevent structural manipulations (like nesting fixes and block consolidation)
     // from causing pointer drift.
@@ -1867,7 +1871,7 @@ export function restoreBlockAttributes(
   // Group 3: The attribute token itself
   // Group 4: The hash from the token (sub-group of 3)
   const combinedRegex = new RegExp(
-    `(<(?:ins|del)\\b[^>]*>)|(<\\/(?:ins|del)>)|(${token}x([a-f0-9]{8})="true")`,
+    `(<(?:ins|del)\\b[^>]*>)|(<\\/\\s*(?:ins|del)\\b[^>]*>)|(${token}x([a-f0-9]{8})="true")`,
     "gi",
   );
 
@@ -1999,9 +2003,10 @@ export function replaceBalancedTags(
   let result = "";
   let i = 0;
 
-  // Use sticky regex (no ^ anchor so lastIndex = i works at any offset) with quote-aware attrs
+  // Use sticky regexes (no ^ anchor so lastIndex = i works at any offset) to stay O(N)
   const listRegex =
     /<(ol|ul|dl|table)(?=\s|>)(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>/iy;
+  const katexTagStartRegex = /<(p|div|span)(?=\s)/iy;
 
   while (i < html.length) {
     if (html.startsWith('<div class="mermaid"', i)) {
@@ -2053,10 +2058,14 @@ export function replaceBalancedTags(
       }
     }
 
-    if (html.startsWith("<hr", i)) {
+    if (
+      html.startsWith("<hr", i) &&
+      (i + 3 === html.length || /[\s/>]/.test(html[i + 3]))
+    ) {
       const start = i;
-      const end = html.indexOf(">", i) + 1;
-      if (end > 0) {
+      const tagEnd = findOpeningTagEnd(html, i);
+      if (tagEnd > -1) {
+        const end = tagEnd + 1;
         const content = html.substring(start, end);
         const token = createToken(content, "HR", tokens);
         result += token;
@@ -2065,58 +2074,71 @@ export function replaceBalancedTags(
       }
     }
 
-    // Math (KaTeX) – guard with '<' check to avoid O(N²) substring on every char
+    // Math (KaTeX) – guard with '<' check and sticky regex + findOpeningTagEnd to stay strictly O(N)
     if (html[i] !== "<") {
       result += html[i];
       i++;
       continue;
     }
 
-    const mathBlockMatch = html
-      .substring(i)
-      .match(/^<(p|div)\s[^>]*class=['"][^"']*\bkatex-(?:block|display)\b[^"']*['"][^>]*>/i);
-    if (mathBlockMatch) {
-      const start = i;
-      const tagName = mathBlockMatch[1].toLowerCase();
-      const end = findClosing(html, i, tagName);
-      if (end > -1) {
-        const content = html.substring(start, end);
-        const token = createToken(content, "MATHBLOCK", tokens);
-        result += token;
-        i = end;
-        continue;
+    katexTagStartRegex.lastIndex = i;
+    const katexTagMatch = katexTagStartRegex.exec(html);
+    if (katexTagMatch) {
+      const tagName = katexTagMatch[1].toLowerCase();
+      const tagEnd = findOpeningTagEnd(html, i);
+      if (tagEnd > -1) {
+        const openTag = html.slice(i, tagEnd + 1);
+        if (
+          (tagName === "p" || tagName === "div") &&
+          /\bclass=["'][^"']*\bkatex-(?:block|display)\b[^"']*["']/i.test(openTag)
+        ) {
+          const start = i;
+          const end = findClosing(html, i, tagName);
+          if (end > -1) {
+            const content = html.substring(start, end);
+            const token = createToken(content, "MATHBLOCK", tokens);
+            result += token;
+            i = end;
+            continue;
+          }
+        } else if (
+          tagName === "span" &&
+          /\bclass=["'][^"']*\bkatex\b[^"']*["']/i.test(openTag)
+        ) {
+          const start = i;
+          const end = findClosing(html, i, "span");
+          if (end > -1) {
+            const content = html.substring(start, end);
+            const token = createToken(content, "MATH", tokens);
+            result += token;
+            i = end;
+            continue;
+          }
+        }
       }
     }
 
-    const mathInlineMatch = html
-      .substring(i)
-      .match(/^<span\s[^>]*class=['"][^"']*\bkatex\b[^"']*['"][^>]*>/i);
-    if (mathInlineMatch) {
-      const start = i;
-      const end = findClosing(html, i, "span");
-      if (end > -1) {
-        const content = html.substring(start, end);
-        const token = createToken(content, "MATH", tokens);
-        result += token;
-        i = end;
-        continue;
-      }
-    }
-
-    // Marp Sections (but not Footnotes section)
+    // Marp Sections (but not Footnotes section — check class attribute regardless of attribute order)
     if (
       options.tokenizeMarpSections !== false &&
       html.startsWith("<section", i) &&
-      !html.startsWith('<section class="footnotes"', i)
+      (i + 8 === html.length || /[\s/>]/.test(html[i + 8]))
     ) {
-      const start = i;
-      const end = findClosing(html, i, "section");
-      if (end > -1) {
-        const content = html.substring(start, end);
-        const token = createToken(content, "SECTION", tokens);
-        result += token;
-        i = end;
-        continue;
+      const tagEnd = findOpeningTagEnd(html, i);
+      const openTag = tagEnd > -1 ? html.slice(i, tagEnd + 1) : "";
+      const isFootnotesSection = /\bclass=["'][^"']*\bfootnotes\b[^"']*["']/i.test(
+        openTag,
+      );
+      if (!isFootnotesSection) {
+        const start = i;
+        const end = findClosing(html, i, "section");
+        if (end > -1) {
+          const content = html.substring(start, end);
+          const token = createToken(content, "SECTION", tokens);
+          result += token;
+          i = end;
+          continue;
+        }
       }
     }
 
@@ -2376,35 +2398,63 @@ export function refineBlockDiffs(
       const insBlock = resultHtml.slice(insIdx, insCloseEnd);
 
       // Apply the same refinement logic as the original replacer
-      const openTagRegex = /^<div class="markdown-alert[^>]*>/;
-      const oldOpenMatch = oldInner.match(openTagRegex);
-      const newOpenMatch = newInner.match(openTagRegex);
+      const oldOpenEnd = findOpeningTagEnd(oldInner, 0);
+      const newOpenEnd = findOpeningTagEnd(newInner, 0);
 
       if (
-        oldOpenMatch &&
-        newOpenMatch &&
+        oldOpenEnd > -1 &&
+        newOpenEnd > -1 &&
         oldInner.endsWith("</div>") &&
         newInner.endsWith("</div>")
       ) {
-        const oldOpen = oldOpenMatch[0];
-        const newOpen = newOpenMatch[0];
+        const oldOpen = oldInner.slice(0, oldOpenEnd + 1);
+        const newOpen = newInner.slice(0, newOpenEnd + 1);
         const oldContent = oldInner.substring(oldOpen.length, oldInner.length - 6).trim();
         const newContent = newInner.substring(newOpen.length, newInner.length - 6).trim();
 
-        const titleRegex = /<p class="markdown-alert-title">([\s\S]*?)<\/p>/;
-        const oldTitleMatch = oldContent.match(titleRegex);
-        const newTitleMatch = newContent.match(titleRegex);
+        const extractAlertTitle = (
+          content: string,
+        ): { full: string; inner: string; start: number; end: number } | null => {
+          const pOpenRegex = /<p(?=[\s>])/gi;
+          let pm: RegExpExecArray | null;
+          while ((pm = pOpenRegex.exec(content)) !== null) {
+            const start = pm.index;
+            const tagEnd = findOpeningTagEnd(content, start);
+            if (tagEnd === -1) {
+              break;
+            }
+            const openTag = content.slice(start, tagEnd + 1);
+            if (/\bclass=["'][^"']*\bmarkdown-alert-title\b[^"']*["']/i.test(openTag)) {
+              const end = findClosing(content, start, "p");
+              if (end > -1) {
+                const partsInfo = extractBalancedInner(content, start, tagEnd, end, 1);
+                if (partsInfo) {
+                  return {
+                    full: content.slice(start, end),
+                    inner: partsInfo.inner,
+                    start,
+                    end,
+                  };
+                }
+              }
+            }
+            pOpenRegex.lastIndex = tagEnd + 1;
+          }
+          return null;
+        };
 
-        if (
-          oldTitleMatch &&
-          newTitleMatch &&
-          oldTitleMatch[0] === newTitleMatch[0]
-        ) {
-          const titleHtml = oldTitleMatch[0];
-          const oldBody = oldContent.replace(titleHtml, "").trim();
-          const newBody = newContent.replace(titleHtml, "").trim();
+        const oldTitle = extractAlertTitle(oldContent);
+        const newTitle = extractAlertTitle(newContent);
+
+        if (oldTitle && newTitle && oldTitle.inner === newTitle.inner) {
+          const oldBody = (
+            oldContent.slice(0, oldTitle.start) + oldContent.slice(oldTitle.end)
+          ).trim();
+          const newBody = (
+            newContent.slice(0, newTitle.start) + newContent.slice(newTitle.end)
+          ).trim();
           const diffBody = execute(oldBody, newBody);
-          parts.push(`${newOpen}${titleHtml}\n${diffBody}</div>`);
+          parts.push(`${newOpen}${newTitle.full}\n${diffBody}</div>`);
           cursor = insCloseEnd;
           continue;
         }
@@ -3026,13 +3076,59 @@ export function refineBlockDiffs(
     },
   );
 
-  // Second pass: bare image diffs (not wrapped in <p>)
+  // Second pass: bare image diffs (not wrapped inside phrasing-only containers like <p>, <h1>-<h6>, <span>)
+  // Collect phrasing-only container ranges first so we never inject a block <div> inside mixed-text <p>.
+  const phrasingRanges: Array<{ start: number; end: number }> = [];
+  const phrasingOpenRegex = /<(p|h[1-6]|span)(?=[\s>])/gi;
+  let phrasingMatch: RegExpExecArray | null;
+  let phrasingCursor = 0;
+  while (phrasingCursor < resultHtml.length) {
+    phrasingOpenRegex.lastIndex = phrasingCursor;
+    phrasingMatch = phrasingOpenRegex.exec(resultHtml);
+    if (!phrasingMatch) {
+      break;
+    }
+    const start = phrasingMatch.index;
+    const tagName = phrasingMatch[1].toLowerCase();
+    const tagEnd = findOpeningTagEnd(resultHtml, start);
+    if (tagEnd === -1) {
+      break;
+    }
+    const closeEnd = findClosing(resultHtml, start, tagName);
+    if (closeEnd > -1) {
+      phrasingRanges.push({ start, end: closeEnd });
+      phrasingCursor = closeEnd;
+    } else {
+      phrasingCursor = tagEnd + 1;
+    }
+  }
+
+  const isInsidePhrasingContainer = (offset: number): boolean => {
+    let lo = 0;
+    let hi = phrasingRanges.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const range = phrasingRanges[mid];
+      if (offset < range.start) {
+        hi = mid - 1;
+      } else if (offset >= range.end) {
+        lo = mid + 1;
+      } else {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const bareImageRegex =
     /(<del[^>]*>\s*(<img[^>]*>)\s*<\/del>)\s*(<ins[^>]*>\s*(<img[^>]*>)\s*<\/ins>)/gi;
 
   resultHtml = resultHtml.replace(
     bareImageRegex,
-    (match, delBlock, oldImg, insBlock, newImg) => {
+    (match, delBlock, oldImg, insBlock, newImg, offset) => {
+      if (isInsidePhrasingContainer(offset)) {
+        return match;
+      }
       const newImgLineMatch = newImg.match(/data-line="([^"]*)"/i);
       const attrs = newImgLineMatch ? ` data-line="${newImgLineMatch[1]}"` : "";
 
@@ -3467,14 +3563,17 @@ export function markGhostListItems(html: string): string {
         continue;
       }
 
+      const hasIns = /<ins\b/i.test(content);
+      const hasDel = /<del\b/i.test(content);
       const withoutIns = content.replace(/<ins\b[^>]*>[\s\S]*?<\/ins>/gi, "");
       const withoutDel = content.replace(/<del\b[^>]*>[\s\S]*?<\/del>/gi, "");
       let newAttrs = attrs;
 
-      if (stripInsignificant(withoutIns) === "") {
+      const allInserted = hasIns && stripInsignificant(withoutIns) === "";
+      const allDeleted = hasDel && stripInsignificant(withoutDel) === "";
+      if (allInserted && !allDeleted) {
         newAttrs += ' data-all-inserted="true"';
-      }
-      if (stripInsignificant(withoutDel) === "") {
+      } else if (allDeleted && !allInserted) {
         newAttrs += ' data-all-deleted="true"';
       }
 
@@ -3690,82 +3789,84 @@ export function extractSharedReparentedLists(html: string): string {
   return result;
 }
 
-export function fixInvalidNesting(html: string): string {
-  let fixed = html;
-  // 0. Repair upstream htmldiff-js <sup> bug in strict O(N) linear time:
-  // htmldiff-js includes <sup> in specialCaseOpeningTagRegex (injecting <ins class="mod"> and
-  // shifting <sup> on delete) but omits </sup> from specialCaseClosingTags.
-  // When <sup> was shifted on delete (so <ins class="mod"> is not preceded by <sup>),
-  // replace the orphan </sup> with </ins>.
-  fixed = (() => {
-    const marker = '<ins class="mod">';
-    const lower = fixed.toLowerCase();
-    if (!lower.includes(marker) || !lower.includes("</sup>")) {
-      return fixed;
+/**
+ * Repairs the upstream htmldiff-js <sup> bug in strict O(N) linear time:
+ * htmldiff-js includes <sup> in specialCaseOpeningTagRegex (injecting <ins class="mod"> and
+ * shifting <sup> on delete) but omits </sup> from specialCaseClosingTags.
+ * Must run before restoreBlockAttributes so tagStack does not drift permanently to inIns=true.
+ */
+export function repairHtmldiffSupBug(html: string): string {
+  const marker = '<ins class="mod">';
+  const lower = html.toLowerCase();
+  if (!lower.includes(marker) || !lower.includes("</sup>")) {
+    return html;
+  }
+
+  const parts: string[] = [];
+  let cursor = 0;
+  const len = html.length;
+
+  while (cursor < len) {
+    const idx = lower.indexOf(marker, cursor);
+    if (idx === -1) {
+      parts.push(html.slice(cursor));
+      break;
     }
 
-    const parts: string[] = [];
-    let cursor = 0;
-    const len = fixed.length;
+    const innerStart = idx + marker.length;
+    const supCloseIdx = lower.indexOf("</sup>", innerStart);
+    if (supCloseIdx === -1) {
+      // No more </sup> anywhere in the remaining string
+      parts.push(html.slice(cursor));
+      break;
+    }
 
-    while (cursor < len) {
-      const idx = lower.indexOf(marker, cursor);
-      if (idx === -1) {
-        parts.push(fixed.slice(cursor));
-        break;
-      }
+    // Scan tokens between innerStart and supCloseIdx:
+    // Must contain no <sup\b and at most one </ins>
+    const candidateInnerLower = lower.slice(innerStart, supCloseIdx);
+    const hasNestedSup = /<sup\b/.test(candidateInnerLower);
+    const closeInsMatches = candidateInnerLower.match(/<\/ins>/g);
+    const closeInsCount = closeInsMatches ? closeInsMatches.length : 0;
 
-      const innerStart = idx + marker.length;
-      const supCloseIdx = lower.indexOf("</sup>", innerStart);
-      if (supCloseIdx === -1) {
-        // No more </sup> anywhere in the remaining string
-        parts.push(fixed.slice(cursor));
-        break;
-      }
+    if (hasNestedSup || closeInsCount > 1) {
+      parts.push(html.slice(cursor, innerStart));
+      cursor = innerStart;
+      continue;
+    }
 
-      // Scan tokens between innerStart and supCloseIdx:
-      // Must contain no <sup\b and at most one </ins>
-      const candidateInnerLower = lower.slice(innerStart, supCloseIdx);
-      const hasNestedSup = /<sup\b/.test(candidateInnerLower);
-      const closeInsMatches = candidateInnerLower.match(/<\/ins>/g);
-      const closeInsCount = closeInsMatches ? closeInsMatches.length : 0;
+    const inner = html.slice(innerStart, supCloseIdx);
+    const prefix = lower.slice(0, idx);
+    const hasOpenSup = prefix.lastIndexOf("<sup") > prefix.lastIndexOf("</sup");
+    const openInsMatches = candidateInnerLower.match(/<ins\b/g);
+    const openInsCount = openInsMatches ? openInsMatches.length : 0;
+    const isOuterInsAlreadyClosed = closeInsCount > openInsCount;
 
-      if (hasNestedSup || closeInsCount > 1) {
-        parts.push(fixed.slice(cursor, innerStart));
-        cursor = innerStart;
-        continue;
-      }
-
-      const inner = fixed.slice(innerStart, supCloseIdx);
-      const prefix = lower.slice(0, idx);
-      const hasOpenSup = prefix.lastIndexOf("<sup") > prefix.lastIndexOf("</sup");
-      const openInsMatches = candidateInnerLower.match(/<ins\b/g);
-      const openInsCount = openInsMatches ? openInsMatches.length : 0;
-      const isOuterInsAlreadyClosed = closeInsCount > openInsCount;
-
-      parts.push(fixed.slice(cursor, idx));
-      if (hasOpenSup) {
-        if (isOuterInsAlreadyClosed) {
-          // Outer <ins class="mod"> is already closed before </sup>; preserve valid nesting
-          parts.push(fixed.slice(idx, supCloseIdx + 6));
-        } else if (/\bdiffmod\b|<del\b/i.test(inner)) {
-          parts.push(`<ins class="mod">${inner}</ins></sup>`);
-        } else if (openInsCount > 0 && openInsCount === closeInsCount) {
-          parts.push(`${inner}</sup>`);
-        } else {
-          parts.push(fixed.slice(idx, supCloseIdx + 6));
-        }
-      } else if (isOuterInsAlreadyClosed) {
-        // Outer <ins class="mod"> is already closed and </sup> has no matching <sup>
-        parts.push(`<ins class="mod">${inner}`);
+    parts.push(html.slice(cursor, idx));
+    if (hasOpenSup) {
+      if (isOuterInsAlreadyClosed) {
+        // Outer <ins class="mod"> is already closed before </sup>; preserve valid nesting
+        parts.push(html.slice(idx, supCloseIdx + 6));
+      } else if (/\bdiffmod\b|<del\b/i.test(inner)) {
+        parts.push(`<ins class="mod">${inner}</ins></sup>`);
+      } else if (openInsCount > 0 && openInsCount === closeInsCount) {
+        parts.push(`${inner}</sup>`);
       } else {
-        parts.push(`<ins class="mod">${inner}</ins>`);
+        parts.push(html.slice(idx, supCloseIdx + 6));
       }
-      cursor = supCloseIdx + 6;
+    } else if (isOuterInsAlreadyClosed) {
+      // Outer <ins class="mod"> is already closed and </sup> has no matching <sup>
+      parts.push(`<ins class="mod">${inner}`);
+    } else {
+      parts.push(`<ins class="mod">${inner}</ins>`);
     }
+    cursor = supCloseIdx + 6;
+  }
 
-    return parts.join("");
-  })();
+  return parts.join("");
+}
+
+export function fixInvalidNesting(html: string): string {
+  let fixed = repairHtmldiffSupBug(html);
   // 1. Fix order of closing tags for common inline elements
   const inlineTags = "strong|em|b|i|u|s|code|span|a|mark|sub|sup";
   const blockTags =

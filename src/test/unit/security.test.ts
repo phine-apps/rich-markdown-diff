@@ -24,6 +24,7 @@
 
 import * as assert from "assert";
 import { MarkdownDiffProvider } from "../../markdownDiff";
+import { sanitizeCssColor } from "../../markdown/webviewTemplate";
 
 describe("Security Tests", () => {
   it("XSS in Markdown Content", () => {
@@ -451,6 +452,141 @@ section { color: red; }
     assert.ok(
       webview.includes("const lineHoverDelay = 500;"),
       "Invalid lineHoverDelay should safely fall back to 500",
+    );
+  });
+
+  it("computes accurate data-line offsets for ---json, ---yaml, trailing closing spaces, and unloaded Marp fallback (#27)", () => {
+    const provider = new MarkdownDiffProvider();
+
+    // ---json frontmatter where body word also appears inside JSON frontmatter
+    const jsonMd = "---json\n{\"text\": \"hello\"}\n---\nhello\n";
+    const jsonDiff = provider.computeDiff(jsonMd, jsonMd);
+    assert.ok(
+      jsonDiff.html.includes('data-line="3"'),
+      `Expected data-line="3" for ---json body, got: ${jsonDiff.html}`,
+    );
+
+    // ---yaml frontmatter with collision word
+    const yamlMd = "---yaml\ntitle: hello\n---\nhello\n";
+    const yamlDiff = provider.computeDiff(yamlMd, yamlMd);
+    assert.ok(
+      yamlDiff.html.includes('data-line="3"'),
+      `Expected data-line="3" for ---yaml body, got: ${yamlDiff.html}`,
+    );
+
+    // Closing delimiter with trailing horizontal spaces and collision in frontmatter
+    const wsCloseMd = "---\nnote: |\n  x\n   \n  hello\n---   \n  hello\n";
+    const wsCloseDiff = provider.computeDiff(wsCloseMd, wsCloseMd);
+    assert.ok(
+      wsCloseDiff.html.includes('data-line="6"'),
+      `Expected data-line="6" for body after '---   ', got: ${wsCloseDiff.html}`,
+    );
+
+    // Unloaded Marp fallback (provider.marp is null/undefined): must still apply frontmatter offset & newLineOffset
+    (provider as any).marp = null;
+    const marpMd = "---\nmarp: true\ntitle: deck\n---\n# Slide 1\n";
+    const marpFallbackDiff = provider.computeDiff(marpMd, marpMd, undefined, undefined, {
+      newLineOffset: 10,
+    });
+    assert.ok(
+      marpFallbackDiff.html.includes('data-line="14"'),
+      `Expected data-line="14" (4 frontmatter lines + 10 offset) on unloaded Marp fallback, got: ${marpFallbackDiff.html}`,
+    );
+  });
+
+  it("sanitizes insertedColor / deletedColor against CSS injection and fixes webview CSS/UI bugs (#28)", () => {
+    // Valid color formats pass
+    assert.strictEqual(sanitizeCssColor("#22c55e"), "#22c55e");
+    assert.strictEqual(sanitizeCssColor("rgba(34, 197, 94, 0.25)"), "rgba(34, 197, 94, 0.25)");
+    assert.strictEqual(sanitizeCssColor("hsla(120, 60%, 50%, 0.3)"), "hsla(120, 60%, 50%, 0.3)");
+    assert.strictEqual(sanitizeCssColor("lightgreen"), "lightgreen");
+    assert.strictEqual(sanitizeCssColor("var(--vscode-diffEditor-insertedTextBackground)"), "var(--vscode-diffEditor-insertedTextBackground)");
+
+    // Malicious CSS injection attempts are rejected
+    assert.strictEqual(sanitizeCssColor("red; } body { display: none; } /*"), "");
+    assert.strictEqual(sanitizeCssColor("url(https://evil.example/leak)"), "");
+    assert.strictEqual(sanitizeCssColor("red\n} * { background: url(https://evil.example); }"), "");
+    assert.strictEqual(sanitizeCssColor("expression(alert(1))"), "");
+
+    const provider = new MarkdownDiffProvider();
+    const webview = provider.getWebviewContent(
+      "<p>diff</p>",
+      "",
+      "",
+      "light.css",
+      "dark.css",
+      "Old",
+      "New",
+      "",
+      {},
+      undefined,
+      undefined,
+      undefined,
+      true,
+      true,
+      500,
+      "red; } body { display: none; }",
+      "rgba(239, 68, 68, 0.2)",
+    );
+
+    assert.strictEqual(
+      webview.includes("--custom-ins-bg"),
+      false,
+      "Injected insertedColor must be dropped",
+    );
+    assert.ok(
+      webview.includes("--custom-del-bg: rgba(239, 68, 68, 0.2);"),
+      "Valid deletedColor should be kept",
+    );
+    assert.strictEqual(
+      webview.includes(":parent("),
+      false,
+      "Non-standard :parent() CSS pseudo-class must not appear in webview template",
+    );
+    assert.ok(
+      webview.includes(":is(ins, del):has(> hr)"),
+      "Added/deleted <hr> should receive width: 100% rule",
+    );
+    assert.ok(
+      webview.includes("applySelectedGroupClasses(changeElements[currentChangeIndex])"),
+      "collectChanges re-scan must restore selected-ins/del/mod classes",
+    );
+    assert.ok(
+      webview.includes("if (el.classList?.contains('image-diff-block')) return 'mod';"),
+      "image-diff-block should report 'mod' kind for Overview Ruler rendering",
+    );
+    assert.ok(
+      webview.includes("if (visibleToHide.length === 0)"),
+      "applyFolding must not emit '0 unchanged blocks' placeholder",
+    );
+    assert.ok(
+      webview.includes("data-fold-temp-value"),
+      "applyFolding must preserve <ol> numbering while folded",
+    );
+    assert.ok(
+      webview.includes("data-fold-key"),
+      "applyFolding must expand paired placeholders symmetrically across panes",
+    );
+    assert.ok(
+      webview.indexOf("initMdxTabs();\n        initializeMermaid();") !== -1,
+      "initMdxTabs must run before Mermaid rendering so default active tab is visible",
+    );
+    assert.ok(
+      webview.includes("body:is(.vscode-dark, .vscode-high-contrast) .markdown-alert-note"),
+      "Alert dark colors must respect VS Code theme classes",
+    );
+    assert.ok(
+      webview.includes("const isDarkTheme = () =>"),
+      "Webview theme detection must respect VS Code body theme classes",
+    );
+    assert.ok(
+      webview.includes("box-sizing: border-box;"),
+      "image-diff-block and block-editor-textarea should use border-box",
+    );
+    assert.strictEqual(
+      webview.includes("min-width: 300px;"),
+      false,
+      "block-editor-textarea must not force 300px min-width overflow",
     );
   });
 });
