@@ -25,6 +25,7 @@
 import * as assert from "assert";
 import { MarkdownDiffProvider } from "../../markdownDiff";
 import { sanitizeCssColor } from "../../markdown/webviewTemplate";
+import { scopeMarpCss } from "../../markdown/marpRenderer";
 
 describe("Security Tests", () => {
   it("XSS in Markdown Content", () => {
@@ -587,6 +588,86 @@ section { color: red; }
       webview.includes("min-width: 300px;"),
       false,
       "block-editor-textarea must not force 300px min-width overflow",
+    );
+  });
+
+  it("neutralizes position: fixed and sticky UI overlay declarations in Marp CSS including obfuscated forms", async () => {
+    const provider = new MarkdownDiffProvider();
+    await provider.waitForReady();
+
+    const overlayMarp = `---
+marp: true
+style: |
+  section {
+    position: fixed;
+    inset: 0;
+    z-index: 999999;
+  }
+---
+<style>
+h1 { pos\\69tion/*x*/: f\\69xed !important; }
+p { position: sticky; top: 0; }
+.quoted::after { content: "position: fixed"; position: relative; }
+</style>
+
+# Slide
+`;
+    const diff = provider.computeDiff(overlayMarp, overlayMarp);
+    const css = diff.marpCss || "";
+    const cssWithoutStrings = css.replace(/"[^"]*"|'[^']*'/g, "");
+    assert.strictEqual(
+      /position\s*:\s*(?:fixed|sticky)/i.test(cssWithoutStrings),
+      false,
+      `Marp CSS must neutralize fixed/sticky positioning: ${css}`,
+    );
+    assert.strictEqual(
+      /f\\?69xed/i.test(css),
+      false,
+      `Obfuscated position: fixed must be neutralized: ${css}`,
+    );
+    assert.ok(
+      css.includes("position: relative !important"),
+      `Obfuscated fixed !important should be rewritten to relative !important: ${css}`,
+    );
+    assert.ok(
+      css.includes('content:"position: fixed"') ||
+        css.includes('content: "position: fixed"'),
+      `Quoted strings like content: "position: fixed" must be preserved: ${css}`,
+    );
+  });
+
+  it("prevents scope escape via unclosed braces inside @keyframes and unmatched braces in scopeMarpCss", () => {
+    const css = [
+      "@keyframes k { 0% { }",
+      "body { background: red; }",
+      ".toolbar { display: none; }",
+    ].join("\n");
+    const res = scopeMarpCss(css, "#left-pane .marpit");
+
+    assert.ok(
+      res.scoped.includes("#left-pane .marpit body"),
+      `body selector after unclosed @keyframes must still be scoped: ${res.scoped}`,
+    );
+    assert.ok(
+      res.scoped.includes("#left-pane .marpit .toolbar"),
+      `.toolbar selector after unclosed @keyframes must still be scoped: ${res.scoped}`,
+    );
+
+    // Unclosed brace in old CSS must not leak into new CSS when concatenated
+    const openCount = (res.scoped.match(/\{/g) || []).length;
+    const closeCount = (res.scoped.match(/\}/g) || []).length;
+    assert.strictEqual(
+      openCount,
+      closeCount,
+      `scopeMarpCss must balance braces so unclosed blocks cannot swallow subsequent styles: ${res.scoped}`,
+    );
+
+    // Extra closing braces must not escape scope for following rules
+    const extraClose = "} body { color: red; }";
+    const extraRes = scopeMarpCss(extraClose, "#right-pane .marpit");
+    assert.ok(
+      extraRes.scoped.includes("#right-pane .marpit body"),
+      `Rules after unmatched '}' must stay scoped: ${extraRes.scoped}`,
     );
   });
 });

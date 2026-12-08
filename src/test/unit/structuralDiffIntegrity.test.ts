@@ -11,6 +11,7 @@ import {
   fixInvalidNesting,
   flattenDiffNesting,
   markGhostListItems,
+  normalizeListContainerChanges,
   refineBlockDiffs,
   replaceBalancedTags,
   replaceComplexBlocksWithTokens,
@@ -617,6 +618,82 @@ describe("Structural Diff HTML Integrity", () => {
       assert.ok(
         elapsedMs < 500,
         `replaceBalancedTags took too long (${elapsedMs}ms) on 4000 tags`,
+      );
+    });
+  });
+
+  describe("list container change structural integrity & fixInvalidNesting linear time", () => {
+    it("preserves balanced HTML when list type changes simultaneously with item edits", () => {
+      const crossed = "<ol><ul><li><del>old</del><ins>new</ins></li></ol></ul>";
+      const normalized = normalizeListContainerChanges(crossed);
+      const flattened = flattenDiffNesting(normalized);
+      assert.ok(
+        areHtmlTagsBalanced(flattened),
+        `Normalized + flattened crossed list must remain balanced: ${flattened}`,
+      );
+
+      const { html } = provider.computeDiff("1. keep old", "- keep new");
+      assert.ok(
+        areHtmlTagsBalanced(html),
+        `computeDiff on list-type + content edit must produce balanced HTML: ${html}`,
+      );
+      assert.ok(
+        html.includes("diff-list-container-change"),
+        `Should retain diff-list-container-change wrapper: ${html}`,
+      );
+      assert.ok(
+        html.includes("keep old") && html.includes("keep new"),
+        `Should preserve both old and new list item content: ${html}`,
+      );
+
+      // Handles '>' inside quoted attributes on list containers
+      const attrCrossed = '<ol data-x="a>b"><ul><li><del>old</del><ins>new</ins></li></ol></ul>';
+      const attrNorm = normalizeListContainerChanges(attrCrossed);
+      assert.ok(
+        attrNorm.includes("diff-list-container-change"),
+        `normalizeListContainerChanges must handle '>' in attributes: ${attrNorm}`,
+      );
+      assert.ok(
+        areHtmlTagsBalanced(flattenDiffNesting(attrNorm)),
+        "Attribute-containing list container change must stay balanced",
+      );
+    });
+
+    it("runs fixInvalidNesting in linear time on adversarial unclosed diff tags and handles '>' in inline attributes", () => {
+      // Step 3 cubic ReDoS payload: many inline opens + unclosed <ins> + many inline closes + tail
+      const n = 400;
+      const step3Payload =
+        "<span>".repeat(n) + "<ins>" + "</span>".repeat(n) + "a".repeat(n * 10);
+      const t0 = Date.now();
+      const step3Res = fixInvalidNesting(step3Payload);
+      const dt3 = Date.now() - t0;
+      assert.strictEqual(step3Res, step3Payload);
+      assert.ok(
+        dt3 < 150,
+        `fixInvalidNesting Step 3 took ${dt3}ms on adversarial payload (expected linear time < 150ms)`,
+      );
+
+      // Step 1 quadratic payload: unclosed <ins> + many </span> + tail
+      const step1Payload = "<ins>" + "</span>".repeat(n) + "a".repeat(n * 10);
+      const t1 = Date.now();
+      const step1Res = fixInvalidNesting(step1Payload);
+      const dt1 = Date.now() - t1;
+      assert.strictEqual(step1Res, step1Payload);
+      assert.ok(
+        dt1 < 150,
+        `fixInvalidNesting Step 1 took ${dt1}ms on adversarial payload (expected linear time < 150ms)`,
+      );
+
+      // Attribute containing '>' in inline opening tag
+      const attrInput = '<p><span title="a>b">Keep <del><em>x</em></span> tail</del></p>';
+      const attrFixed = fixInvalidNesting(attrInput);
+      assert.ok(
+        areHtmlTagsBalanced(attrFixed),
+        `fixInvalidNesting must handle '>' inside inline tag attributes: ${attrFixed}`,
+      );
+      assert.ok(
+        attrFixed.includes('<span title="a>b">Keep '),
+        `Attribute title="a>b" must remain intact: ${attrFixed}`,
       );
     });
   });
