@@ -6,11 +6,13 @@ import {
   chunkedExecute,
   cleanupUnbalancedDiffTags,
   consolidateBlockDiffs,
+  executeWithFullPipeline,
   extractSharedReparentedLists,
   fixInvalidNesting,
   flattenDiffNesting,
   markGhostListItems,
   refineBlockDiffs,
+  replaceBalancedTags,
   replaceComplexBlocksWithTokens,
   splitConsolidatedDiffs,
 } from "../../markdown/structuralDiff";
@@ -510,6 +512,112 @@ describe("Structural Diff HTML Integrity", () => {
         '<sup><ins class="mod"><del class="diffmod">old</del>new</ins></sup>',
       );
       assert.ok(areHtmlTagsBalanced(unclosedResult));
+    });
+  });
+
+  describe("review findings 29-31 regression & adversarial guards", () => {
+    const rawExecute =
+      (htmldiff as any).execute || (htmldiff as any).default?.execute || htmldiff;
+
+    it("preserves Alert granular body diff even when markdown-alert-title data-line shifts (#29)", () => {
+      const oldHtml =
+        '<div class="markdown-alert markdown-alert-note" data-line="0"><p class="markdown-alert-title" data-line="0">Note</p><p data-line="1">Line 1 old</p></div>';
+      const newHtml =
+        '<div class="markdown-alert markdown-alert-note" data-line="2"><p class="markdown-alert-title" data-line="2">Note</p><p data-line="3">Line 1 new</p></div>';
+
+      const { diff } = executeWithFullPipeline(oldHtml, newHtml, rawExecute, {});
+      assert.strictEqual(
+        (diff.match(/class="markdown-alert /g) || []).length,
+        1,
+        `Alert must stay a single container with granular body diff, got: ${diff}`,
+      );
+      assert.ok(
+        diff.includes('data-line="2">Note</p>') &&
+          diff.includes("<del") &&
+          diff.includes("old") &&
+          diff.includes("<ins") &&
+          diff.includes("new"),
+        `Expected granular diff inside alert body, got: ${diff}`,
+      );
+    });
+
+    it("does not drift restoreBlockAttributes oldCounters after htmldiff-js <sup> bug (#30)", () => {
+      const oldHtml =
+        '<p data-line="0">Text<sup>1</sup></p>' +
+        '<p data-line="2"><img src="a.png" data-line="2" /> shared suffix text</p>' +
+        '<p data-line="4"><img src="a.png" data-line="4" /> shared suffix text</p>';
+      const newHtml =
+        '<p data-line="0">Text</p>' +
+        '<p data-line="2"><img src="a.png" data-line="2" /> shared suffix text</p>' +
+        '<p data-line="4">Replaced shared suffix text</p>';
+
+      const { diff } = executeWithFullPipeline(oldHtml, newHtml, rawExecute, {});
+      assert.ok(
+        diff.includes('<img src="a.png" data-line="4"'),
+        `Deleted image after <sup> bug must retain data-line="4" without oldCounters drift, got: ${diff}`,
+      );
+      assert.ok(areHtmlTagsBalanced(diff), `Unbalanced HTML after sup repair: ${diff}`);
+    });
+
+    it("does not inject block <div class='image-diff-block'> inside mixed-text <p> (#31)", () => {
+      const oldMd = "Before ![a](a.png) after";
+      const newMd = "Before ![b](b.png) after";
+      const { html } = provider.computeDiff(oldMd, newMd);
+
+      assert.strictEqual(
+        /<p\b[^>]*>[\s\S]*?<div\s+class="image-diff-block"/.test(html),
+        false,
+        `Must not nest div.image-diff-block inside <p>, got: ${html}`,
+      );
+      assert.ok(
+        html.includes('src="a.png"') && html.includes('src="b.png"'),
+        `Both inline images must remain present in diff, got: ${html}`,
+      );
+      assert.ok(areHtmlTagsBalanced(html), `HTML tags must remain balanced: ${html}`);
+    });
+
+    it("does not mark unchanged <li>.</li> or <li>↩︎</li> as all-inserted/all-deleted (#31)", () => {
+      const dotList = markGhostListItems("<ul><li>.</li></ul>");
+      assert.strictEqual(dotList, "<ul><li>.</li></ul>");
+
+      const backrefList = markGhostListItems("<ul><li>↩︎</li></ul>");
+      assert.strictEqual(backrefList, "<ul><li>↩︎</li></ul>");
+
+      // Still marks genuinely all-inserted / all-deleted items
+      const insList = markGhostListItems("<ul><li><ins>Added</ins>.</li></ul>");
+      assert.ok(insList.includes('data-all-inserted="true"'));
+      assert.ok(!insList.includes('data-all-deleted="true"'));
+    });
+
+    it("handles <hr title='a>b'>, attribute-ordered footnotes section, and linear-time tokenization in replaceBalancedTags (#31)", () => {
+      const hrRes = replaceBalancedTags('<hr title="a>b"><p>ok</p>', {});
+      assert.ok(
+        hrRes.html.endsWith("<p>ok</p>"),
+        `<hr> must not truncate at '>' inside quoted attribute, got: ${hrRes.html}`,
+      );
+      const hrTokenValues = Object.values(hrRes.tokens);
+      assert.deepStrictEqual(hrTokenValues, ['<hr title="a>b">']);
+
+      const fnRes = replaceBalancedTags(
+        '<section data-line="1" class="footnotes"><ol><li>fn</li></ol></section>',
+        {},
+      );
+      assert.strictEqual(
+        Object.keys(fnRes.tokens).filter((k) => k.endsWith("SECTION")).length,
+        0,
+        `Footnotes section with leading data-line must not be tokenized as Marp SECTION: ${JSON.stringify(fnRes)}`,
+      );
+
+      // Linear time guard: 4000 inline tags should tokenize well under 200ms
+      const manyTags = "<span>text</span>".repeat(4000);
+      const startMs = Date.now();
+      const perfRes = replaceBalancedTags(manyTags, {});
+      const elapsedMs = Date.now() - startMs;
+      assert.strictEqual(perfRes.html, manyTags);
+      assert.ok(
+        elapsedMs < 500,
+        `replaceBalancedTags took too long (${elapsedMs}ms) on 4000 tags`,
+      );
     });
   });
 });

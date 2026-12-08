@@ -117,7 +117,13 @@ function obsidianPlugin(md: MarkdownIt, _options: ObsidianOptions = {}) {
             ["alt", alias],
             ["class", "obsidian-embedded-image"]
         ];
-        token.children = [];
+        if (alias) {
+          const altToken = new state.Token("text", "", 0);
+          altToken.content = alias;
+          token.children = [altToken];
+        } else {
+          token.children = [];
+        }
       } else {
         const token = state.push("obsidian_embed", "span", 0);
         token.attrs = [
