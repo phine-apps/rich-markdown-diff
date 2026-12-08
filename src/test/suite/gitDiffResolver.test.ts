@@ -245,6 +245,66 @@ describe("Git Diff Resolver", () => {
     assert.strictEqual(getGitUriRef(comparison.originalUri), "HEAD");
     assert.strictEqual(comparison.modifiedUri?.toString(), fileUri.toString());
   });
+
+  it("should preserve original and modified paths for staged renamed files", async () => {
+    const oldUri = vscode.Uri.file("/repo/docs/old-name.md");
+    const newUri = vscode.Uri.file("/repo/docs/new-name.md");
+    const repository = new FakeRepository({
+      HEAD: { name: "main" },
+      indexChanges: [
+        {
+          uri: newUri,
+          originalUri: oldUri,
+          modifiedUri: newUri,
+        },
+      ],
+    });
+
+    const fromNew = await resolveSingleFileComparison(
+      newUri,
+      "index",
+      createGitApi(repository),
+    );
+    assert.strictEqual(fromNew.kind, "indexToHead");
+    assert.strictEqual(fromNew.originalUri?.fsPath, oldUri.fsPath);
+    assert.strictEqual(getGitUriRef(fromNew.originalUri), "HEAD");
+    assert.strictEqual(fromNew.modifiedUri?.fsPath, newUri.fsPath);
+    assert.strictEqual(getGitUriRef(fromNew.modifiedUri), "");
+
+    const fromOld = await resolveSingleFileComparison(
+      oldUri,
+      "index",
+      createGitApi(repository),
+    );
+    assert.strictEqual(fromOld.kind, "indexToHead");
+    assert.strictEqual(fromOld.originalUri?.fsPath, oldUri.fsPath);
+    assert.strictEqual(fromOld.modifiedUri?.fsPath, newUri.fsPath);
+  });
+
+  it("should preserve original and modified paths for working-tree renamed files", async () => {
+    const oldUri = vscode.Uri.file("/repo/docs/old-name.md");
+    const newUri = vscode.Uri.file("/repo/docs/new-name.md");
+    const repository = new FakeRepository({
+      HEAD: { name: "main" },
+      workingTreeChanges: [
+        {
+          uri: newUri,
+          originalUri: oldUri,
+          modifiedUri: newUri,
+        },
+      ],
+    });
+
+    const comparison = await resolveSingleFileComparison(
+      newUri,
+      "workingTree",
+      createGitApi(repository),
+    );
+    assert.strictEqual(comparison.kind, "workingTreeToHead");
+    assert.strictEqual(comparison.originalUri?.fsPath, oldUri.fsPath);
+    assert.strictEqual(getGitUriRef(comparison.originalUri), "HEAD");
+    assert.strictEqual(comparison.modifiedUri?.fsPath, newUri.fsPath);
+  });
 });
 
 describe("Revision Refs", () => {

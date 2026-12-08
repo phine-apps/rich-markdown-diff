@@ -47,7 +47,7 @@ import {
 } from "./commandTarget";
 import * as path from "path";
 import * as l10n from "@vscode/l10n";
-import { isRelativeWithinRoot, prepareExportHtml } from "./exportHtml";
+import { isPathWithinAllowedRoots, prepareExportHtml } from "./exportHtml";
 
 /**
  * Escapes HTML special characters to prevent XSS in webview content.
@@ -617,7 +617,8 @@ async function updateRenderedDiffContext(
   const activeFilePair = getActiveFilePairComparison();
   if (
     (activeRevision &&
-      isMarkdownPath(toFileBackedUri(activeRevision.modifiedUri).fsPath)) ||
+      (isMarkdownPath(toFileBackedUri(activeRevision.modifiedUri).fsPath) ||
+        isMarkdownPath(toFileBackedUri(activeRevision.originalUri).fsPath))) ||
     (activeFilePair &&
       isMarkdownPath(activeFilePair.originalUri.fsPath) &&
       isMarkdownPath(activeFilePair.modifiedUri.fsPath))
@@ -822,46 +823,54 @@ export function attachDiffWebviewMessageHandler(
         return;
       }
       const uri = currentState.modifiedUri ?? currentState.fallbackSourceUri;
-      if (uri) {
-        const start = message.lineStart;
-        const end = message.lineEnd;
+      if (!uri || (uri.scheme !== "file" && uri.scheme !== "untitled")) {
+        panel.webview.postMessage({ command: "quickEditDisabled" });
+        vscode.window.showInformationMessage(
+          l10n.t("Quick Edit is only available for editable files."),
+        );
+        return;
+      }
+      const start = message.lineStart;
+      const end = message.lineEnd;
+      if (
+        typeof start !== "number" ||
+        typeof end !== "number" ||
+        !Number.isInteger(start) ||
+        !Number.isInteger(end) ||
+        start < 0 ||
+        end < start
+      ) {
+        panel.webview.postMessage({ command: "quickEditDisabled" });
+        return;
+      }
+      try {
+        const document = await vscode.workspace.openTextDocument(uri);
+        let content = "";
+        for (let i = start; i < end && i < document.lineCount; i++) {
+          content += document.lineAt(i).text + (i < end - 1 ? "\n" : "");
+        }
+        const response: {
+          command: "receiveBlockSource";
+          content: string;
+          requestId?: number | string;
+        } = { command: "receiveBlockSource", content };
         if (
-          typeof start !== "number" ||
-          typeof end !== "number" ||
-          !Number.isInteger(start) ||
-          !Number.isInteger(end) ||
-          start < 0 ||
-          end < start
+          typeof message.requestId === "number" ||
+          typeof message.requestId === "string"
         ) {
-          return;
+          response.requestId = message.requestId;
         }
-        try {
-          const document = await vscode.workspace.openTextDocument(uri);
-          let content = "";
-          for (let i = start; i < end && i < document.lineCount; i++) {
-            content += document.lineAt(i).text + (i < end - 1 ? "\n" : "");
-          }
-          const response: {
-            command: "receiveBlockSource";
-            content: string;
-            requestId?: number | string;
-          } = { command: "receiveBlockSource", content };
-          if (
-            typeof message.requestId === "number" ||
-            typeof message.requestId === "string"
-          ) {
-            response.requestId = message.requestId;
-          }
-          panel.webview.postMessage(response);
-        } catch (e) {
-          console.error("Failed to read block source:", e);
-        }
+        panel.webview.postMessage(response);
+      } catch (e) {
+        panel.webview.postMessage({ command: "quickEditDisabled" });
+        console.error("Failed to read block source:", e);
       }
       return;
     }
 
     if (message.command === "applyEdit" && currentState) {
       if (currentState.disableQuickEdit) {
+        panel.webview.postMessage({ command: "quickEditDisabled" });
         vscode.window.showInformationMessage(
           l10n.t("Quick Edit is disabled when comparing a text selection."),
         );
@@ -872,42 +881,65 @@ export function attachDiffWebviewMessageHandler(
       const end = message.lineEnd;
       const newContent = message.newContent;
 
+      if (!uri || (uri.scheme !== "file" && uri.scheme !== "untitled")) {
+        panel.webview.postMessage({ command: "quickEditDisabled" });
+        vscode.window.showInformationMessage(
+          l10n.t("Quick Edit is only available for editable files."),
+        );
+        return;
+      }
+
       if (
-        uri &&
-        (uri.scheme === "file" || uri.scheme === "untitled") &&
-        typeof start === "number" &&
-        typeof end === "number" &&
-        Number.isInteger(start) &&
-        Number.isInteger(end) &&
-        typeof newContent === "string" &&
-        start >= 0 &&
-        end >= start
+        typeof start !== "number" ||
+        typeof end !== "number" ||
+        !Number.isInteger(start) ||
+        !Number.isInteger(end) ||
+        typeof newContent !== "string" ||
+        start < 0 ||
+        end < start
       ) {
-        try {
-          const document = await vscode.workspace.openTextDocument(uri);
-          const edit = new vscode.WorkspaceEdit();
+        panel.webview.postMessage({ command: "quickEditDisabled" });
+        return;
+      }
 
-          // Construct range. end is exclusive line in markdown-it,
-          // but in VS Code Range, (start, 0) to (end, 0) means lines [start, end-1].
-          // To replace full lines including trailing newline of the last line:
-          const range = new vscode.Range(
-            new vscode.Position(start, 0),
-            document.validatePosition(new vscode.Position(end, 0)),
+      try {
+        const document = await vscode.workspace.openTextDocument(uri);
+        if (start >= document.lineCount) {
+          panel.webview.postMessage({ command: "quickEditDisabled" });
+          vscode.window.showWarningMessage(
+            l10n.t(
+              "Quick Edit target lines are out of range. Please try again after the diff refreshes.",
+            ),
           );
-
-          // Ensure newContent ends with newline if we replaced full lines
-          let text = newContent;
-          if (end < document.lineCount && !text.endsWith("\n")) {
-            text += "\n";
-          }
-
-          edit.replace(uri, range, text);
-          await vscode.workspace.applyEdit(edit);
-        } catch (e) {
-          vscode.window.showErrorMessage(
-            l10n.t("Failed to apply edit: {0}", String(e)),
-          );
+          return;
         }
+
+        const edit = new vscode.WorkspaceEdit();
+
+        // Construct range. end is exclusive line in markdown-it,
+        // but in VS Code Range, (start, 0) to (end, 0) means lines [start, end-1].
+        // To replace full lines including trailing newline of the last line:
+        const range = new vscode.Range(
+          new vscode.Position(start, 0),
+          document.validatePosition(new vscode.Position(end, 0)),
+        );
+
+        // Ensure newContent ends with newline if we replaced full lines
+        let text = newContent;
+        if (end < document.lineCount && !text.endsWith("\n")) {
+          text += "\n";
+        }
+
+        edit.replace(uri, range, text);
+        const applied = await vscode.workspace.applyEdit(edit);
+        if (!applied) {
+          panel.webview.postMessage({ command: "quickEditDisabled" });
+        }
+      } catch (e) {
+        panel.webview.postMessage({ command: "quickEditDisabled" });
+        vscode.window.showErrorMessage(
+          l10n.t("Failed to apply edit: {0}", String(e)),
+        );
       }
       return;
     }
@@ -1988,7 +2020,13 @@ function resolveRevisionComparison(
 
   const activePair = getActiveDiffTabUriPair();
 
-  if (!activePair || !refersToSameFile(activePair.modifiedUri, targetUri)) {
+  if (
+    !activePair ||
+    !(
+      refersToSameFile(activePair.modifiedUri, targetUri) ||
+      refersToSameFile(activePair.originalUri, targetUri)
+    )
+  ) {
     return undefined;
   }
 
@@ -2170,14 +2208,14 @@ export function isPathInsideRoot(targetUri: vscode.Uri, baseUri: vscode.Uri): bo
   try {
     const targetPath = path.resolve(targetUri.fsPath);
     if (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0) {
-      return vscode.workspace.workspaceFolders.some((folder) => {
-        const folderPath = path.resolve(folder.uri.fsPath);
-        return isRelativeWithinRoot(folderPath, targetPath);
-      });
+      const roots = vscode.workspace.workspaceFolders.map((folder) =>
+        path.resolve(folder.uri.fsPath),
+      );
+      return isPathWithinAllowedRoots(targetPath, roots);
     }
 
     const baseDir = path.dirname(path.resolve(baseUri.fsPath));
-    return isRelativeWithinRoot(baseDir, targetPath);
+    return isPathWithinAllowedRoots(targetPath, [baseDir]);
   } catch {
     return false;
   }
