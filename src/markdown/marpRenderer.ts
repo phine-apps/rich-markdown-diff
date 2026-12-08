@@ -330,6 +330,177 @@ function extractCssAtRules(css: string): {
 }
 
 /**
+ * Decodes CSS escapes and strips CSS comments so obfuscated property names/values
+ * (e.g. `pos\69tion/*x*\/: f\69xed`) cannot bypass declaration checks.
+ */
+function decodeCssTextForInspection(raw: string): string {
+  let out = "";
+  let i = 0;
+  while (i < raw.length) {
+    if (raw[i] === "/" && raw[i + 1] === "*") {
+      i = scanCssComment(raw, i);
+      continue;
+    }
+    if (raw[i] === "\\") {
+      const hexMatch = raw.slice(i + 1).match(/^([0-9a-fA-F]{1,6})[ \t\r\n\f]?/);
+      if (hexMatch) {
+        const codePoint = parseInt(hexMatch[1], 16);
+        if (codePoint > 0 && codePoint <= 0x10ffff) {
+          out += String.fromCodePoint(codePoint);
+        }
+        i += 1 + hexMatch[0].length;
+        continue;
+      }
+      if (i + 1 < raw.length) {
+        out += raw[i + 1];
+        i += 2;
+        continue;
+      }
+    }
+    out += raw[i];
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Neutralizes `position: fixed` and `position: sticky` declarations in Marp CSS
+ * (including comment- or escape-obfuscated forms) to prevent slides from overlaying
+ * the Webview toolbar or UI, while leaving quoted strings (e.g. `content`) intact.
+ */
+function neutralizeOverlayPositioning(css: string): string {
+  let out = "";
+  let segmentStart = 0;
+  let i = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let blockDepth = 0;
+
+  const rewriteDeclaration = (decl: string): string => {
+    const colonIdx = (() => {
+      let k = 0;
+      while (k < decl.length) {
+        const ch = decl[k];
+        if (ch === "/" && decl[k + 1] === "*") {
+          k = scanCssComment(decl, k);
+          continue;
+        }
+        if (ch === '"' || ch === "'") {
+          k = scanQuotedCssString(decl, k);
+          continue;
+        }
+        if (ch === "\\" && k + 1 < decl.length) {
+          k += 2;
+          continue;
+        }
+        if (ch === ":") {
+          return k;
+        }
+        k++;
+      }
+      return -1;
+    })();
+
+    if (colonIdx === -1) {
+      return decl;
+    }
+
+    const rawProp = decl.slice(0, colonIdx);
+    const decodedProp = decodeCssTextForInspection(rawProp).trim().toLowerCase();
+    if (decodedProp !== "position") {
+      return decl;
+    }
+
+    const rawVal = decl.slice(colonIdx + 1);
+    const decodedVal = decodeCssTextForInspection(rawVal).trim().toLowerCase();
+    const importantMatch = decodedVal.match(/!\s*important\s*$/i);
+    const valCore = importantMatch
+      ? decodedVal.slice(0, importantMatch.index).trim()
+      : decodedVal;
+
+    if (valCore === "fixed" || valCore === "sticky") {
+      const leadingWs = rawProp.match(/^\s*/)?.[0] ?? "";
+      return `${leadingWs}position: relative${importantMatch ? " !important" : ""}`;
+    }
+
+    return decl;
+  };
+
+  while (i < css.length) {
+    const ch = css[i];
+    if (ch === "/" && css[i + 1] === "*") {
+      i = scanCssComment(css, i);
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = scanQuotedCssString(css, i);
+      continue;
+    }
+    if (ch === "\\" && i + 1 < css.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth++;
+      i++;
+      continue;
+    }
+    if (ch === ")") {
+      if (parenDepth > 0) {
+        parenDepth--;
+      }
+      i++;
+      continue;
+    }
+    if (ch === "[") {
+      bracketDepth++;
+      i++;
+      continue;
+    }
+    if (ch === "]") {
+      if (bracketDepth > 0) {
+        bracketDepth--;
+      }
+      i++;
+      continue;
+    }
+    if (parenDepth === 0 && bracketDepth === 0) {
+      if (ch === "{") {
+        out += css.slice(segmentStart, i + 1);
+        blockDepth++;
+        segmentStart = i + 1;
+      } else if (ch === ";" && blockDepth > 0) {
+        out += rewriteDeclaration(css.slice(segmentStart, i)) + ";";
+        segmentStart = i + 1;
+      } else if (ch === "}") {
+        const tail = css.slice(segmentStart, i);
+        out += (blockDepth > 0 ? rewriteDeclaration(tail) : tail) + "}";
+        if (blockDepth > 0) {
+          blockDepth--;
+        }
+        segmentStart = i + 1;
+      }
+    }
+    i++;
+  }
+
+  const remaining = css.slice(segmentStart);
+  out += blockDepth > 0 ? rewriteDeclaration(remaining) : remaining;
+  return out;
+}
+
+function isKeyframeSelectorList(selector: string): boolean {
+  const parts = splitCssSelectorList(selector);
+  if (parts.length === 0) {
+    return false;
+  }
+  return parts.every((part) => {
+    const cleaned = decodeCssTextForInspection(part).trim();
+    return /^(?:from|to|[+-]?(?:\d+(?:\.\d*)?|\.\d+)%)$/i.test(cleaned);
+  });
+}
+
+/**
  * Scopes Marp-generated CSS to a specific selector to prevent cross-pane conflicts.
  */
 export function scopeMarpCss(
@@ -368,14 +539,17 @@ export function scopeMarpCss(
 
       if (selector.startsWith("@")) {
         isOtherAtRule = true;
-        if (/@keyframes\b/i.test(selector) || /@-webkit-keyframes\b/i.test(selector)) {
+        if (/^@(?:-[a-z0-9-]+-)?keyframes\b/i.test(selector)) {
           isKeyframes = true;
         }
       }
 
-      const inKeyframes = stack.includes("keyframes");
+      const inDirectKeyframes =
+        stack.length > 0 &&
+        stack[stack.length - 1] === "keyframes" &&
+        isKeyframeSelectorList(selector);
 
-      if (selector && !isOtherAtRule && !inKeyframes) {
+      if (selector && !isOtherAtRule && !inDirectKeyframes) {
         const scopedSelector = splitCssSelectorList(selector)
           .map((s: string) => {
             const trimmed = s.trim();
@@ -406,8 +580,13 @@ export function scopeMarpCss(
       }
       buffer = "";
     } else if (char === "}") {
-      scoped += buffer + "}";
-      stack.pop();
+      if (stack.length > 0) {
+        scoped += buffer + "}";
+        stack.pop();
+      } else {
+        // Ignore unmatched '}' so stray closing braces cannot corrupt enclosing styles
+        scoped += buffer;
+      }
       buffer = "";
     } else {
       buffer += char;
@@ -415,10 +594,14 @@ export function scopeMarpCss(
     i++;
   }
   scoped += buffer;
+  while (stack.length > 0) {
+    scoped += "}";
+    stack.pop();
+  }
 
   return {
     charsets: charsets.map(sanitizeCssForStyleTag),
     imports: imports.map(sanitizeCssForStyleTag),
-    scoped: sanitizeCssForStyleTag(scoped),
+    scoped: sanitizeCssForStyleTag(neutralizeOverlayPositioning(scoped)),
   };
 }
