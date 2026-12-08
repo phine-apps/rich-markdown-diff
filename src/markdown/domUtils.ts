@@ -411,3 +411,127 @@ export function hasOpeningTagInSet(html: string, tagNames: Set<string>): boolean
   return false;
 }
 
+/**
+ * Removes `data-line` and `data-line-end` attributes from user-supplied raw HTML
+ * while skipping HTML comments and quoted attribute values in O(N) linear time.
+ */
+export function stripDataLineAttributes(html: string): string {
+  if (!/data-line/i.test(html)) {
+    return html;
+  }
+
+  const out: string[] = [];
+  let cursor = 0;
+  let i = 0;
+  const len = html.length;
+
+  while (i < len) {
+    if (html[i] !== "<") {
+      const nextLt = html.indexOf("<", i + 1);
+      if (nextLt === -1) {
+        break;
+      }
+      i = nextLt;
+      continue;
+    }
+
+    if (html.startsWith("<!--", i)) {
+      const commentEnd = html.indexOf("-->", i + 4);
+      if (commentEnd === -1) {
+        break;
+      }
+      i = commentEnd + 3;
+      continue;
+    }
+
+    if (html[i + 1] === "/" || !/[a-zA-Z]/.test(html[i + 1] || "")) {
+      i++;
+      continue;
+    }
+
+    const nameMatch = /^<([a-zA-Z][a-zA-Z0-9-]*)(?=[\s/>]|$)/.exec(
+      html.slice(i, i + 100),
+    );
+    if (!nameMatch) {
+      i++;
+      continue;
+    }
+
+    const nameEnd = i + 1 + nameMatch[1].length;
+    const tagEnd = findOpeningTagEnd(html, nameEnd);
+    if (tagEnd === -1) {
+      break;
+    }
+
+    const attrSlice = html.slice(nameEnd, tagEnd);
+    if (!/data-line/i.test(attrSlice)) {
+      i = tagEnd + 1;
+      continue;
+    }
+
+    const isSelfClosing = /\/\s*$/.test(attrSlice);
+    const attrEnd = isSelfClosing
+      ? attrSlice.replace(/\/\s*$/, "").length
+      : attrSlice.length;
+    const suffix = attrSlice.slice(attrEnd);
+
+    const keptAttrs: string[] = [];
+    let p = 0;
+    let strippedAny = false;
+    while (p < attrEnd) {
+      const wsStart = p;
+      while (p < attrEnd && /\s/.test(attrSlice[p])) {
+        p++;
+      }
+      if (p >= attrEnd) {
+        break;
+      }
+      const attrNameStart = p;
+      while (p < attrEnd && !/[\s=/>]/.test(attrSlice[p])) {
+        p++;
+      }
+      const attrName = attrSlice.slice(attrNameStart, p);
+      while (p < attrEnd && /\s/.test(attrSlice[p])) {
+        p++;
+      }
+      if (p < attrEnd && attrSlice[p] === "=") {
+        p++;
+        while (p < attrEnd && /\s/.test(attrSlice[p])) {
+          p++;
+        }
+        if (p < attrEnd && (attrSlice[p] === '"' || attrSlice[p] === "'")) {
+          const quote = attrSlice[p++];
+          while (p < attrEnd && attrSlice[p] !== quote) {
+            p++;
+          }
+          if (p < attrEnd) {
+            p++;
+          }
+        } else {
+          while (p < attrEnd && !/\s/.test(attrSlice[p])) {
+            p++;
+          }
+        }
+      }
+      const lowerAttr = attrName.toLowerCase();
+      if (lowerAttr === "data-line" || lowerAttr === "data-line-end") {
+        strippedAny = true;
+      } else {
+        keptAttrs.push(attrSlice.slice(wsStart, p));
+      }
+    }
+
+    if (strippedAny) {
+      out.push(html.slice(cursor, nameEnd), ...keptAttrs, suffix, ">");
+      cursor = tagEnd + 1;
+    }
+    i = tagEnd + 1;
+  }
+
+  if (cursor === 0) {
+    return html;
+  }
+  out.push(html.slice(cursor));
+  return out.join("");
+}
+

@@ -513,5 +513,34 @@ describe("MarkdownDiffProvider - Edge Cases", () => {
       assert.strictEqual(result, -1);
       assert.ok(elapsed < 100, `findClosing took ${elapsed}ms (expected < 100ms, linear time)`);
     });
+
+    it("handles lone surrogates, silent/non-silent validateLink parity, and multi-pipe labels in wikilinks and obsidian embeds (#9)", () => {
+      const provider = new MarkdownDiffProvider();
+
+      // Lone UTF-16 surrogate must not throw URIError and crash computeDiff
+      const loneSurrogateMd = "Link: [[Page\uD800Name|Alias]]";
+      const { html: surrogateHtml } = provider.computeDiff(loneSurrogateMd, loneSurrogateMd);
+      assert.ok(surrogateHtml.includes("Alias"), "Lone surrogate wikilink should render safely without crashing");
+
+      // Multi-pipe labels must preserve everything after the first pipe
+      const multiPipeMd = "[[TargetPage|First|Second]] and ![[diagram.png|Alt|100x200]]";
+      const { html: multiPipeHtml } = provider.computeDiff(multiPipeMd, multiPipeMd);
+      assert.ok(
+        multiPipeHtml.includes(">First|Second</a>"),
+        `Wikilink label must preserve pipes after the first one: ${multiPipeHtml}`,
+      );
+      assert.ok(
+        multiPipeHtml.includes('alt="Alt|100x200"'),
+        `Obsidian embed alt must preserve pipes after the first one: ${multiPipeHtml}`,
+      );
+
+      // Invalid link scheme must behave identically in silent and non-silent passes (e.g. inside emphasis)
+      const invalidInsideEmphasis = "*[[javascript:alert(1)]]*";
+      const { html: invalidHtml } = provider.computeDiff(invalidInsideEmphasis, invalidInsideEmphasis);
+      assert.ok(
+        invalidHtml.includes("<em>[[javascript:alert(1)]]</em>"),
+        `Rejected wikilink should preserve surrounding emphasis parsing parity: ${invalidHtml}`,
+      );
+    });
   });
 });

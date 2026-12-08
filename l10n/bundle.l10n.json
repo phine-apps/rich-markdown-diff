@@ -30,5 +30,6 @@
   "Show Details": "Show Details",
   "Later": "Later",
   "Quick Edit is only available for editable files.": "Quick Edit is only available for editable files.",
-  "Quick Edit target lines are out of range. Please try again after the diff refreshes.": "Quick Edit target lines are out of range. Please try again after the diff refreshes."
+  "Quick Edit target lines are out of range. Please try again after the diff refreshes.": "Quick Edit target lines are out of range. Please try again after the diff refreshes.",
+  "The document has changed since Quick Edit opened. Please try again after the diff refreshes.": "The document has changed since Quick Edit opened. Please try again after the diff refreshes."
 }

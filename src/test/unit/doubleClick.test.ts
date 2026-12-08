@@ -24,6 +24,7 @@
 
 import * as assert from "assert";
 import { MarkdownDiffProvider } from "../../markdownDiff";
+import { createMarkdownRenderer } from "../../markdown/renderer";
 
 describe("Double Click Navigation", () => {
   let provider: MarkdownDiffProvider;
@@ -71,6 +72,41 @@ describe("Double Click Navigation", () => {
     assert.ok(
       diff.includes("data-line="),
       "Definition List diff should contain data-line attributes",
+    );
+  });
+
+  it("never produces inverted data-line > data-line-end on dd_open even for [i, i] maps (#8)", () => {
+    const md = createMarkdownRenderer();
+    const ddRule = md.renderer.rules.dd_open;
+    assert.ok(ddRule, "dd_open renderer rule should be registered");
+
+    const tokens = [
+      { type: "dl_open", tag: "dl", nesting: 1, map: [0, 1], attrSet: () => {}, attrGet: () => null },
+      { type: "dt_open", tag: "dt", nesting: 1, map: [0, 0], attrSet: () => {}, attrGet: () => null },
+      {
+        type: "dd_open",
+        tag: "dd",
+        nesting: 1,
+        map: [0, 0],
+        attrs: [] as [string, string][],
+        attrSet(name: string, val: string) {
+          this.attrs.push([name, val]);
+        },
+        attrGet(name: string) {
+          const found = this.attrs.find(([k]) => k === name);
+          return found ? found[1] : null;
+        },
+      },
+    ];
+    const html = ddRule!(tokens as any, 2, md.options, {}, md.renderer);
+    const startMatch = html.match(/data-line="(\d+)"/);
+    const endMatch = html.match(/data-line-end="(\d+)"/);
+    assert.ok(startMatch && endMatch, `Expected data-line and data-line-end on dd: ${html}`);
+    const start = Number.parseInt(startMatch![1], 10);
+    const end = Number.parseInt(endMatch![1], 10);
+    assert.ok(
+      end >= start,
+      `dd_open data-line-end (${end}) must not be less than data-line (${start})`,
     );
   });
 });
