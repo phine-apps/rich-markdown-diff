@@ -148,6 +148,22 @@ function getChangePresence(
   };
 }
 
+function dedupeWatchUris(uris: readonly (vscode.Uri | undefined)[]): vscode.Uri[] {
+  const seen = new Set<string>();
+  const result: vscode.Uri[] = [];
+  for (const uri of uris) {
+    if (!uri) {
+      continue;
+    }
+    const key = normalizeFsPath(uri.fsPath);
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(uri);
+    }
+  }
+  return result;
+}
+
 function getModifiedWorkingTreeUri(
   targetUri: vscode.Uri,
   workingChange?: GitChange,
@@ -157,10 +173,15 @@ function getModifiedWorkingTreeUri(
   // on disk. If the file was deleted, `readDocumentText` will fail
   // gracefully and return "", which correctly renders as empty content.
   //
-  // We do NOT rely on `Change.modifiedUri` because the VS Code Git
-  // extension does not reliably populate it on every `Change` instance.
-  if (workingChange || untrackedChange) {
-    return targetUri;
+  // We fall back to `change.uri` / `targetUri` because the VS Code Git
+  // extension does not reliably populate `Change.modifiedUri` on every
+  // `Change` instance (such as deletions), while still honoring it for
+  // renamed files where originalUri and modifiedUri differ.
+  if (workingChange) {
+    return workingChange.modifiedUri ?? workingChange.uri ?? targetUri;
+  }
+  if (untrackedChange) {
+    return untrackedChange.modifiedUri ?? untrackedChange.uri ?? targetUri;
   }
   return undefined;
 }
@@ -176,6 +197,7 @@ function resolveWorkingTreeComparison(
     presence.workingChange,
     presence.untrackedChange,
   );
+  const watchUris = dedupeWatchUris([modifiedUri, targetUri]);
 
   if (
     presence.untrackedChange ||
@@ -187,33 +209,39 @@ function resolveWorkingTreeComparison(
       modifiedUri,
       originalLabel: EMPTY_LABEL,
       modifiedLabel: WORKING_TREE_LABEL,
-      watchUris: [targetUri],
+      watchUris,
       repository,
       kind: "workingTreeOnly",
     };
   }
 
   if (presence.indexChange) {
+    const indexSourceUri =
+      presence.workingChange?.originalUri ??
+      presence.indexChange.modifiedUri ??
+      presence.indexChange.uri ??
+      targetUri;
     return {
       targetUri,
-      originalUri: gitApi.toGitUri(targetUri, "~"),
+      originalUri: gitApi.toGitUri(indexSourceUri, "~"),
       modifiedUri,
       originalLabel: INDEX_LABEL,
       modifiedLabel: WORKING_TREE_LABEL,
-      watchUris: [targetUri],
+      watchUris,
       repository,
       kind: "workingTreeToIndex",
     };
   }
 
   if (presence.hasHead) {
+    const headSourceUri = presence.workingChange?.originalUri ?? targetUri;
     return {
       targetUri,
-      originalUri: gitApi.toGitUri(targetUri, HEAD_LABEL),
+      originalUri: gitApi.toGitUri(headSourceUri, HEAD_LABEL),
       modifiedUri,
       originalLabel: HEAD_LABEL,
       modifiedLabel: WORKING_TREE_LABEL,
-      watchUris: [targetUri],
+      watchUris,
       repository,
       kind: "workingTreeToHead",
     };
@@ -225,7 +253,7 @@ function resolveWorkingTreeComparison(
     modifiedUri,
     originalLabel: EMPTY_LABEL,
     modifiedLabel: WORKING_TREE_LABEL,
-    watchUris: [targetUri],
+    watchUris,
     repository,
     kind: "workingTreeOnly",
   };
@@ -237,20 +265,19 @@ function resolveIndexComparison(
   repository: GitRepository,
   presence: ChangePresence,
 ): ResolvedGitComparison {
-  // Always read the staged content from the Git index.
-  // The VS Code Git extension's Change objects do not reliably
-  // provide `modifiedUri`, so we determine the URI ourselves.
-  // For staged deletions (originalUri set, file removed from index)
-  // the index URI will fail to read gracefully, yielding "".
-  const modifiedUri = presence.indexChange
-    ? gitApi.toGitUri(targetUri, "")
-    : undefined;
-
   if (!presence.indexChange) {
     // No staged change exists for this file. Fall back to auto
     // comparison instead of showing stale "HEAD vs Staged" labels.
     return resolveAutoComparison(gitApi, targetUri, repository, presence);
   }
+
+  // Read the staged content from the Git index using the renamed/modified path
+  // when available, falling back to change.uri / targetUri when `modifiedUri`
+  // is omitted (e.g. staged deletions, where reading the index URI yields "").
+  const indexModifiedSourceUri =
+    presence.indexChange.modifiedUri ?? presence.indexChange.uri ?? targetUri;
+  const modifiedUri = gitApi.toGitUri(indexModifiedSourceUri, "");
+  const watchUris = dedupeWatchUris([indexModifiedSourceUri, targetUri]);
 
   if (presence.indexChange.originalUri === undefined || !presence.hasHead) {
     return {
@@ -259,19 +286,20 @@ function resolveIndexComparison(
       modifiedUri,
       originalLabel: EMPTY_LABEL,
       modifiedLabel: INDEX_LABEL,
-      watchUris: [targetUri],
+      watchUris,
       repository,
       kind: "indexOnly",
     };
   }
 
+  const headSourceUri = presence.indexChange.originalUri;
   return {
     targetUri,
-    originalUri: gitApi.toGitUri(targetUri, HEAD_LABEL),
+    originalUri: gitApi.toGitUri(headSourceUri, HEAD_LABEL),
     modifiedUri,
     originalLabel: HEAD_LABEL,
     modifiedLabel: INDEX_LABEL,
-    watchUris: [targetUri],
+    watchUris,
     repository,
     kind: "indexToHead",
   };

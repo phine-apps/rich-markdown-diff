@@ -174,5 +174,70 @@ describe("parseTable", () => {
     assert.strictEqual(parsed.rows[0].cells.length, 1);
     assert.strictEqual(parsed.rows[0].cells[0].html, '<span title="<th>">real</span>');
   });
+
+  it("should preserve old body cells when <thead> is added on only one side", () => {
+    const oldTable = `
+      <table>
+        <tbody>
+          <tr><td>Alice</td><td>30</td></tr>
+          <tr><td>Bob</td><td>25</td></tr>
+        </tbody>
+      </table>
+    `;
+    const newTable = `
+      <table>
+        <thead><tr><th>Name</th><th>Age</th></tr></thead>
+        <tbody>
+          <tr><td>Alice</td><td>31</td></tr>
+          <tr><td>Bob</td><td>25</td></tr>
+        </tbody>
+      </table>
+    `;
+    const diff = diffTables(
+      oldTable,
+      newTable,
+      (a, b) => (a === b ? a : `<del>${a}</del><ins>${b}</ins>`),
+    );
+    assert.ok(diff.includes("<thead>"), "Added thead should be rendered");
+    assert.ok(diff.includes("<ins class=\"diffins\">Name</ins>"), "New header should be marked inserted");
+    assert.ok(diff.includes("<del>30</del><ins>31</ins>"), `Old cell 30 must not be dropped: ${diff}`);
+    assert.ok(diff.includes("<td>Bob</td><td>25</td>"), `Unchanged row must remain intact: ${diff}`);
+
+    // Reverse direction: removing <thead> should preserve new body cells
+    const reverseDiff = diffTables(
+      newTable,
+      oldTable,
+      (a, b) => (a === b ? a : `<del>${a}</del><ins>${b}</ins>`),
+    );
+    assert.ok(reverseDiff.includes("<del>31</del><ins>30</ins>"), `New cell 30 must not be dropped when thead removed: ${reverseDiff}`);
+  });
+
+  it("should not extract nested table sections when outer table has bare <tr> rows", () => {
+    const html = `
+      <table>
+        <tr>
+          <td>Outer 1</td>
+          <td>
+            <table>
+              <thead><tr><th>Inner H</th></tr></thead>
+              <tbody><tr><td>Inner B</td></tr></tbody>
+              <tfoot><tr><td>Inner F</td></tr></tfoot>
+            </table>
+          </td>
+        </tr>
+        <tr>
+          <td>Outer 2</td>
+          <td>Plain</td>
+        </tr>
+      </table>
+    `;
+    const parsed = parseTable(html);
+    assert.strictEqual(parsed.headers.length, 0, "Inner thead must not leak into outer headers");
+    assert.strictEqual(parsed.footerRows.length, 0, "Inner tfoot must not leak into outer footerRows");
+    assert.strictEqual(parsed.rows.length, 2, "All outer bare <tr> rows must be preserved");
+    assert.strictEqual(parsed.rows[0].cells[0].html, "Outer 1");
+    assert.ok(parsed.rows[0].cells[1].html.includes("Inner H"));
+    assert.strictEqual(parsed.rows[1].cells[0].html, "Outer 2");
+  });
 });
 

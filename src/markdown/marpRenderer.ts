@@ -22,7 +22,7 @@
  * SOFTWARE.
  */
 
-import { findClosing } from "./domUtils";
+import { findClosing, findOpeningTagEnd } from "./domUtils";
 
 /**
  * Handles Marp-specific rendering, HTML cleaning, and CSS scoping.
@@ -112,21 +112,54 @@ export function cleanMarpHtml(html: string): { cleaned: string; scripts: string[
 
 /**
  * Splits a Marp HTML string into individual slide strings (each containing the <section> tag).
- * Uses depth-tracking `findClosing` so nested `<section>` elements inside slides are not truncated.
+ * Uses a linear scanner that skips HTML comments and other tags' quoted attributes, paired with
+ * depth-tracking `findClosing` so nested `<section>` elements inside slides are not truncated.
  */
 export function splitMarpSlides(html: string): string[] {
   const slides: string[] = [];
-  const openRegex = /<section\b/gi;
-  let m: RegExpExecArray | null;
-  while ((m = openRegex.exec(html)) !== null) {
-    const start = m.index;
-    const end = findClosing(html, start, "section");
-    if (end === -1) {
-      break;
+  let i = 0;
+  const len = html.length;
+
+  while (i < len) {
+    if (html[i] !== "<") {
+      i++;
+      continue;
     }
-    slides.push(html.slice(start, end));
-    openRegex.lastIndex = end;
+
+    if (html.startsWith("<!--", i)) {
+      const commentEnd = html.indexOf("-->", i + 4);
+      if (commentEnd === -1) {
+        break;
+      }
+      i = commentEnd + 3;
+      continue;
+    }
+
+    if (i + 8 <= len && html.slice(i, i + 8).toLowerCase() === "<section") {
+      const nextChar = html[i + 8];
+      if (!nextChar || /[\s/>]/.test(nextChar)) {
+        const end = findClosing(html, i, "section");
+        if (end === -1) {
+          break;
+        }
+        slides.push(html.slice(i, end));
+        i = end;
+        continue;
+      }
+    }
+
+    if (i + 1 < len && /[a-zA-Z!/]/.test(html[i + 1])) {
+      const tagEnd = findOpeningTagEnd(html, i + 1);
+      if (tagEnd === -1) {
+        break;
+      }
+      i = tagEnd + 1;
+      continue;
+    }
+
+    i++;
   }
+
   return slides;
 }
 
@@ -178,6 +211,63 @@ function scanQuotedCssString(css: string, start: number): number {
 function scanCssComment(css: string, start: number): number {
   const end = css.indexOf("*/", start + 2);
   return end === -1 ? css.length : end + 2;
+}
+
+/**
+ * Splits a CSS selector list on top-level commas only, ignoring commas inside
+ * functional pseudo-classes (`:is(...)`, `:where(...)`, `:not(...)`), attribute
+ * selectors (`[attr="a,b"]`), quoted strings, escapes, and comments.
+ */
+function splitCssSelectorList(selector: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let i = 0;
+
+  while (i < selector.length) {
+    const ch = selector[i];
+    if (ch === "/" && selector[i + 1] === "*") {
+      const end = scanCssComment(selector, i);
+      current += selector.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const end = scanQuotedCssString(selector, i);
+      current += selector.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < selector.length) {
+      current += selector.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth++;
+    } else if (ch === ")") {
+      if (parenDepth > 0) {
+        parenDepth--;
+      }
+    } else if (ch === "[") {
+      bracketDepth++;
+    } else if (ch === "]") {
+      if (bracketDepth > 0) {
+        bracketDepth--;
+      }
+    } else if (ch === "," && parenDepth === 0 && bracketDepth === 0) {
+      parts.push(current);
+      current = "";
+      i++;
+      continue;
+    }
+    current += ch;
+    i++;
+  }
+
+  parts.push(current);
+  return parts;
 }
 
 function extractCssAtRules(css: string): {
@@ -286,10 +376,12 @@ export function scopeMarpCss(
       const inKeyframes = stack.includes("keyframes");
 
       if (selector && !isOtherAtRule && !inKeyframes) {
-        const scopedSelector = selector
-          .split(",")
+        const scopedSelector = splitCssSelectorList(selector)
           .map((s: string) => {
             const trimmed = s.trim();
+            if (!trimmed) {
+              return "";
+            }
             if (trimmed.startsWith("div.marpit")) {
               return trimmed.replace(/^div\.marpit/, scopeSelector);
             }
@@ -298,6 +390,7 @@ export function scopeMarpCss(
             }
             return `${scopeSelector} ${trimmed}`;
           })
+          .filter((s: string) => s.length > 0)
           .join(", ");
         scoped += leadingPrefix + scopedSelector + " {";
       } else {

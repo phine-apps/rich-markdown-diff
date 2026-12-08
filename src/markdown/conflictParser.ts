@@ -4,6 +4,7 @@
  * Copyright (c) 2026 Rich Markdown Diff Authors
  */
 
+import * as crypto from "crypto";
 import { MarkdownDiffProvider } from "../markdownDiff";
 import { escapeHtml } from "./sanitizer";
 
@@ -35,13 +36,17 @@ export type DocBlock = CommonBlock | ConflictBlock;
  * Returns the static shell HTML: styles + script only, no content.
  * This is set on the webview exactly once and never replaced afterwards.
  */
-export function getConflictResolverShellHtml(nonce: string): string {
+export function getConflictResolverShellHtml(
+  nonce: string,
+  cspSource?: string,
+): string {
+  const imgSrc = cspSource ? `${cspSource} https: data:` : "https: data:";
   return `
     <!DOCTYPE html>
     <html lang="en">
     <head>
       <meta charset="UTF-8">
-      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
+      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${imgSrc};">
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
       <title>Visual Conflict Resolver</title>
       <style>
@@ -127,6 +132,7 @@ export function getConflictResolverShellHtml(nonce: string): string {
         // Unlike full html replacement, innerHTML updates do not reset scroll,
         // but we save/restore explicitly to guard against any edge cases.
         let savedScrollY = 0;
+        let currentDocumentVersion = undefined;
 
         window.addEventListener('scroll', () => {
           savedScrollY = window.scrollY;
@@ -134,9 +140,13 @@ export function getConflictResolverShellHtml(nonce: string): string {
 
         window.addEventListener('message', event => {
           const message = event.data;
+          if (!message || typeof message !== 'object') {
+            return;
+          }
           if (message.command === 'update') {
             // Save scroll before DOM mutation
             const prevScrollY = savedScrollY;
+            currentDocumentVersion = message.documentVersion;
             document.getElementById('content').innerHTML = message.content;
             // Restore scroll after DOM mutation (synchronous, no flash)
             window.scrollTo(0, prevScrollY);
@@ -147,7 +157,8 @@ export function getConflictResolverShellHtml(nonce: string): string {
           vscode.postMessage({
             command: 'resolveConflict',
             blockId: blockId,
-            choice: choice
+            choice: choice,
+            documentVersion: currentDocumentVersion
           });
         }
 
@@ -243,7 +254,7 @@ export function parseConflictBlocks(content: string): DocBlock[] {
   let currentCommonLines: string[] = [];
   let inConflict = false;
 
-  let conflictIdCounter = 1;
+  const occurrenceCounts = new Map<string, number>();
   let conflictMineLines: string[] = [];
   let conflictBaseLines: string[] = [];
   let conflictTheirsLines: string[] = [];
@@ -316,12 +327,31 @@ export function parseConflictBlocks(content: string): DocBlock[] {
 
     if (inConflict && /^>>>>>>>(?:\s|$)/.test(line)) {
       const theirsLabel = line.substring(7).trim() || "Incoming (Theirs)";
+      const mine = conflictMineLines.join("\n");
+      const theirs = conflictTheirsLines.join("\n");
+      const base = hasBase ? conflictBaseLines.join("\n") : undefined;
+      const contentFingerprint = crypto
+        .createHash("sha256")
+        .update(
+          JSON.stringify([
+            mineLabel,
+            hasBase ? baseLabel : "",
+            theirsLabel,
+            mine,
+            base ?? null,
+            theirs,
+          ]),
+        )
+        .digest("hex")
+        .slice(0, 12);
+      const occurrence = (occurrenceCounts.get(contentFingerprint) ?? 0) + 1;
+      occurrenceCounts.set(contentFingerprint, occurrence);
       blocks.push({
         type: "conflict",
-        id: `conflict-${conflictIdCounter++}`,
-        mine: conflictMineLines.join("\n"),
-        theirs: conflictTheirsLines.join("\n"),
-        base: hasBase ? conflictBaseLines.join("\n") : undefined,
+        id: `conflict-${contentFingerprint}-${occurrence}`,
+        mine,
+        theirs,
+        base,
         mineLabel,
         theirsLabel,
         baseLabel: hasBase && baseLabel ? baseLabel : undefined,

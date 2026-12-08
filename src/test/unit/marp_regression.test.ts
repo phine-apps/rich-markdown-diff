@@ -1,7 +1,7 @@
 
 import * as assert from "assert";
 import { MarkdownDiffProvider } from "../../markdownDiff";
-import { resolveCssUrls, scopeMarpCss } from "../../markdown/marpRenderer";
+import { resolveCssUrls, scopeMarpCss, splitMarpSlides } from "../../markdown/marpRenderer";
 
 describe("Marp Regression Tests", () => {
   let provider: MarkdownDiffProvider;
@@ -178,5 +178,38 @@ theme: gaia
     assert.ok(resolved.includes("url(DATA:image/png;base64,AAA)"));
     assert.ok(resolved.includes("url(//cdn.example.com/c.png)"));
     assert.ok(resolved.includes("url('resolved:./local.png')"));
+  });
+
+  it("should not lose slides when splitMarpSlides encounters leading HTML comments or attributes containing <section>", () => {
+    const html = [
+      "<!-- <section> fake comment slide -->",
+      '<div data-hint="<section>attr</section>">wrapper</div>',
+      "<section><h1>Slide 1</h1></section>",
+      "<!-- <section> mid comment -->",
+      "<section><h1>Slide 2</h1><section>nested</section></section>",
+    ].join("");
+    const slides = splitMarpSlides(html);
+    assert.strictEqual(slides.length, 2);
+    assert.strictEqual(slides[0], "<section><h1>Slide 1</h1></section>");
+    assert.strictEqual(
+      slides[1],
+      "<section><h1>Slide 2</h1><section>nested</section></section>",
+    );
+  });
+
+  it("should preserve functional pseudo-classes and attribute selectors containing commas in scopeMarpCss", () => {
+    const rawCss = [
+      ":is(h1, h2), :where(ul, ol) { margin: 0; }",
+      'div.marpit :not(.a, .b)[data-x="1,2"] { color: red; }',
+    ].join("\n");
+    const { scoped } = scopeMarpCss(rawCss, "#left-pane .marpit");
+    assert.ok(
+      scoped.includes("#left-pane .marpit :is(h1, h2), #left-pane .marpit :where(ul, ol)"),
+      `Functional pseudo-classes must not be split on inner commas: ${scoped}`,
+    );
+    assert.ok(
+      scoped.includes('#left-pane .marpit :not(.a, .b)[data-x="1,2"]'),
+      `Attribute selector with comma must not be split: ${scoped}`,
+    );
   });
 });

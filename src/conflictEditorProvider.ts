@@ -52,9 +52,13 @@ export class ConflictEditorProvider implements vscode.CustomTextEditorProvider {
 
     // [UX-01] Set the shell HTML only once. Subsequent updates are sent via postMessage
     // to avoid a full Webview reload, which previously caused scroll-position race conditions.
-    webviewPanel.webview.html = this.getShellHtml(nonce);
+    webviewPanel.webview.html = this.getShellHtml(
+      nonce,
+      webviewPanel.webview.cspSource,
+    );
 
     let isDisposed = false;
+    let isResolving = false;
     let updateGeneration = 0;
 
     const sendUpdate = async () => {
@@ -64,9 +68,14 @@ export class ConflictEditorProvider implements vscode.CustomTextEditorProvider {
         return;
       }
       const text = document.getText();
+      const documentVersion = document.version;
       const blocks = parseConflictBlocks(text);
       const content = this.renderBlocksContent(blocks);
-      webviewPanel.webview.postMessage({ command: "update", content });
+      webviewPanel.webview.postMessage({
+        command: "update",
+        content,
+        documentVersion,
+      });
     };
 
     const changeDocumentSubscription = vscode.workspace.onDidChangeTextDocument((e) => {
@@ -75,18 +84,28 @@ export class ConflictEditorProvider implements vscode.CustomTextEditorProvider {
       }
     });
 
-    webviewPanel.onDidDispose(() => {
-      isDisposed = true;
-      changeDocumentSubscription.dispose();
-    });
-
     // [SEC-02] Allowlist for valid conflict resolution choices
     const VALID_CHOICES = ["mine", "theirs", "both"] as const;
     type ValidChoice = typeof VALID_CHOICES[number];
 
-    webviewPanel.webview.onDidReceiveMessage(async (message) => {
+    const receiveMessageSubscription = webviewPanel.webview.onDidReceiveMessage(async (message) => {
+      if (isDisposed || !message || typeof message !== "object") {
+        return;
+      }
+
       if (message.command === "resolveConflict") {
-        const { blockId, choice } = message;
+        if (isResolving) {
+          return;
+        }
+        const { blockId, choice, documentVersion } = message as {
+          blockId?: unknown;
+          choice?: unknown;
+          documentVersion?: unknown;
+        };
+
+        if (typeof blockId !== "string" || blockId.length === 0) {
+          return;
+        }
 
         // Validate choice against allowlist before applying
         if (typeof choice !== "string" || !VALID_CHOICES.includes(choice as ValidChoice)) {
@@ -94,23 +113,38 @@ export class ConflictEditorProvider implements vscode.CustomTextEditorProvider {
           return;
         }
 
-        const text = document.getText();
-        const blocks = parseConflictBlocks(text);
+        // Reject stale clicks originating from an older rendered version of the document
+        if (
+          documentVersion !== undefined &&
+          (typeof documentVersion !== "number" ||
+            !Number.isInteger(documentVersion) ||
+            documentVersion !== document.version)
+        ) {
+          return;
+        }
 
-        const targetBlock = blocks.find(
-          (b) => b.type === "conflict" && b.id === blockId
-        );
-        if (targetBlock && targetBlock.type === "conflict") {
-          targetBlock.choice = choice as ValidChoice;
-          const newText = reconstructDocument(blocks);
+        isResolving = true;
+        try {
+          const text = document.getText();
+          const blocks = parseConflictBlocks(text);
 
-          const edit = new vscode.WorkspaceEdit();
-          const fullRange = new vscode.Range(
-            document.positionAt(0),
-            document.positionAt(text.length)
+          const targetBlock = blocks.find(
+            (b) => b.type === "conflict" && b.id === blockId
           );
-          edit.replace(document.uri, fullRange, newText);
-          await vscode.workspace.applyEdit(edit);
+          if (targetBlock && targetBlock.type === "conflict") {
+            targetBlock.choice = choice as ValidChoice;
+            const newText = reconstructDocument(blocks);
+
+            const edit = new vscode.WorkspaceEdit();
+            const fullRange = new vscode.Range(
+              document.positionAt(0),
+              document.positionAt(text.length)
+            );
+            edit.replace(document.uri, fullRange, newText);
+            await vscode.workspace.applyEdit(edit);
+          }
+        } finally {
+          isResolving = false;
         }
       } else if (message.command === "ready") {
         // [UX-01] Webview signals that it is ready to receive content.
@@ -118,6 +152,12 @@ export class ConflictEditorProvider implements vscode.CustomTextEditorProvider {
         // so the scroll-restore logic runs AFTER the DOM is populated.
         await sendUpdate();
       }
+    });
+
+    webviewPanel.onDidDispose(() => {
+      isDisposed = true;
+      changeDocumentSubscription.dispose();
+      receiveMessageSubscription.dispose();
     });
 
     // Do NOT call sendUpdate() here. The Webview JS fires "ready" once mounted,
@@ -128,8 +168,8 @@ export class ConflictEditorProvider implements vscode.CustomTextEditorProvider {
    * Returns the static shell HTML: styles + script only, no content.
    * This is set on the webview exactly once and never replaced afterwards.
    */
-  public getShellHtml(nonce: string): string {
-    return getConflictResolverShellHtml(nonce);
+  public getShellHtml(nonce: string, cspSource?: string): string {
+    return getConflictResolverShellHtml(nonce, cspSource);
   }
 
   /**
