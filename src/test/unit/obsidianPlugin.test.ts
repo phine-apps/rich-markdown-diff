@@ -157,4 +157,13 @@ graph TD
       "Must not emit div inside inline paragraph",
     );
   });
+
+  it("should preserve alias as alt attribute on embedded images ![[pic.png|Alt]] (#31)", () => {
+    const md = "![[pic.png|Architecture Diagram]]";
+    const { html } = provider.computeDiff(md, md);
+    assert.ok(
+      html.includes('src="pic.png"') && html.includes('alt="Architecture Diagram"'),
+      `Expected alt="Architecture Diagram", got: ${html}`,
+    );
+  });
 });
