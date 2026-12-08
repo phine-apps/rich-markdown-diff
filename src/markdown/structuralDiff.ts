@@ -3867,51 +3867,226 @@ export function repairHtmldiffSupBug(html: string): string {
 
 export function fixInvalidNesting(html: string): string {
   let fixed = repairHtmldiffSupBug(html);
-  // 1. Fix order of closing tags for common inline elements
-  const inlineTags = "strong|em|b|i|u|s|code|span|a|mark|sub|sup";
-  const blockTags =
-    "p|div|section|blockquote|pre|h[1-6]|li|ul|ol|table|tr|td|th";
-  const noBlockOrDiff = `((?:(?!<\\/?(?:${blockTags}|ins|del))[\\s\\S])*?)`;
+  // 1. Fix order of closing tags for common inline elements in O(N) linear time
+  const inlineTagSet = new Set([
+    "strong",
+    "em",
+    "b",
+    "i",
+    "u",
+    "s",
+    "code",
+    "span",
+    "a",
+    "mark",
+    "sub",
+    "sup",
+  ]);
+  const blockOrDiffStopTags = new Set([
+    "p",
+    "div",
+    "section",
+    "blockquote",
+    "pre",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "li",
+    "ul",
+    "ol",
+    "table",
+    "tr",
+    "td",
+    "th",
+    "ins",
+    "del",
+  ]);
 
-  const getTagDepth = (
-    fragment: string,
-    tagName: string,
-  ): { depth: number; minDepth: number } => {
-    const escaped = tagName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const tagRe = new RegExp(`<(\\/)?${escaped}\\b([^>]*)>`, "gi");
-    let depth = 0;
-    let minDepth = 0;
-    let m: RegExpExecArray | null;
-    while ((m = tagRe.exec(fragment)) !== null) {
-      if (m[1] === "/") {
-        depth--;
-        if (depth < minDepth) {
-          minDepth = depth;
+  interface InlineFixTagToken {
+    start: number;
+    end: number;
+    nameLower: string;
+    rawName: string;
+    attrs: string;
+    isClose: boolean;
+    isSelfClosing: boolean;
+  }
+
+  const tokenizeInlineAndBlockTags = (input: string): InlineFixTagToken[] => {
+    const tokens: InlineFixTagToken[] = [];
+    const len = input.length;
+    let i = 0;
+
+    while (i < len) {
+      if (input[i] !== "<") {
+        const nextLt = input.indexOf("<", i + 1);
+        if (nextLt === -1) {
+          break;
         }
-      } else if (!/\/\s*$/.test(m[2])) {
-        depth++;
+        i = nextLt;
+        continue;
       }
+
+      if (input.startsWith("<!--", i)) {
+        const endComment = input.indexOf("-->", i + 4);
+        if (endComment === -1) {
+          break;
+        }
+        i = endComment + 3;
+        continue;
+      }
+
+      if (input[i + 1] === "/") {
+        const m = /^<\/([a-z][a-z0-9-]*)(?=[\s/>]|$)/i.exec(
+          input.slice(i, i + 64),
+        );
+        if (m) {
+          const closeEnd = findOpeningTagEnd(input, i + 2 + m[1].length);
+          if (closeEnd === -1) {
+            break;
+          }
+          tokens.push({
+            start: i,
+            end: closeEnd + 1,
+            nameLower: m[1].toLowerCase(),
+            rawName: m[1],
+            attrs: "",
+            isClose: true,
+            isSelfClosing: false,
+          });
+          i = closeEnd + 1;
+          continue;
+        }
+        i++;
+        continue;
+      }
+
+      if (/[a-zA-Z]/.test(input[i + 1] || "")) {
+        const m = /^<([a-z][a-z0-9-]*)(?=[\s/>]|$)/i.exec(
+          input.slice(i, i + 64),
+        );
+        if (m) {
+          const nameEnd = i + 1 + m[1].length;
+          const tagEnd = findOpeningTagEnd(input, nameEnd);
+          if (tagEnd === -1) {
+            break;
+          }
+          let k = tagEnd - 1;
+          while (k >= nameEnd && /\s/.test(input[k])) {
+            k--;
+          }
+          const isSelfClosing = k >= nameEnd && input[k] === "/";
+          tokens.push({
+            start: i,
+            end: tagEnd + 1,
+            nameLower: m[1].toLowerCase(),
+            rawName: m[1],
+            attrs: input.slice(nameEnd, tagEnd),
+            isClose: false,
+            isSelfClosing,
+          });
+          i = tagEnd + 1;
+          continue;
+        }
+      }
+
+      i++;
     }
-    return { depth, minDepth };
+
+    return tokens;
   };
 
-  const pattern = new RegExp(
-    `<(ins|del)\\b([^>]*?)>${noBlockOrDiff}<\\/(${inlineTags})>${noBlockOrDiff}<\\/\\1>`,
-    "gi",
-  );
-  fixed = fixed.replace(
-    pattern,
-    (match, t1, a1, c1, t2, c2) => {
-      if (t2.toLowerCase() === "span" && /\bclass=["']?[^"']*\bkatex\b/i.test(match)) {
-        return match;
+  const applyStep1Linear = (input: string): string => {
+    const tokens = tokenizeInlineAndBlockTags(input);
+    const out: string[] = [];
+    let cursor = 0;
+    let ti = 0;
+
+    while (ti < tokens.length) {
+      const tok = tokens[ti];
+      if (
+        tok.isClose ||
+        tok.isSelfClosing ||
+        (tok.nameLower !== "ins" && tok.nameLower !== "del")
+      ) {
+        ti++;
+        continue;
       }
-      // Only move </t2> outside </t1> if t2 was not opened inside c1.
-      if (getTagDepth(c1, t2).depth > 0) {
-        return match;
+
+      let tj = ti + 1;
+      while (
+        tj < tokens.length &&
+        !blockOrDiffStopTags.has(tokens[tj].nameLower)
+      ) {
+        tj++;
       }
-      return `<${t1}${a1}>${c1}${c2}</${t1}></${t2}>`;
-    },
-  );
+
+      if (tj >= tokens.length) {
+        break;
+      }
+
+      const stopTok = tokens[tj];
+      if (!stopTok.isClose || stopTok.nameLower !== tok.nameLower) {
+        ti = stopTok.isClose ? tj + 1 : tj;
+        continue;
+      }
+
+      // Span (ti .. tj) has no block or diff tags. Find the first inline closing tag </t2>.
+      const inlineDepth = new Map<string, number>();
+      let handled = false;
+      for (let k = ti + 1; k < tj; k++) {
+        const innerTok = tokens[k];
+        if (!inlineTagSet.has(innerTok.nameLower)) {
+          continue;
+        }
+        if (!innerTok.isClose) {
+          if (!innerTok.isSelfClosing) {
+            inlineDepth.set(
+              innerTok.nameLower,
+              (inlineDepth.get(innerTok.nameLower) ?? 0) + 1,
+            );
+          }
+          continue;
+        }
+
+        // First inline closing tag encountered inside <ins>/<del>
+        const depth = inlineDepth.get(innerTok.nameLower) ?? 0;
+        const isKatex =
+          innerTok.nameLower === "span" &&
+          /\bclass=["']?[^"']*\bkatex\b/i.test(
+            input.slice(tok.start, stopTok.end),
+          );
+        if (depth <= 0 && !isKatex) {
+          const c1 = input.slice(tok.end, innerTok.start);
+          const c2 = input.slice(innerTok.end, stopTok.start);
+          out.push(
+            input.slice(cursor, tok.start),
+            `<${tok.rawName}${tok.attrs}>${c1}${c2}</${tok.rawName}></${innerTok.rawName}>`,
+          );
+          cursor = stopTok.end;
+        }
+        handled = true;
+        break;
+      }
+
+      if (handled || tj > ti) {
+        ti = tj + 1;
+      } else {
+        ti++;
+      }
+    }
+
+    if (cursor === 0) {
+      return input;
+    }
+    out.push(input.slice(cursor));
+    return out.join("");
+  };
+
+  fixed = applyStep1Linear(fixed);
 
   // 2. Remove redundant nested diff tags (e.g., <ins><ins>...</ins></ins>) without crossing tag boundaries
   if (hasDiffNesting(fixed)) {
@@ -3936,42 +4111,164 @@ export function fixInvalidNesting(html: string): string {
     }
   }
 
-  // 3. Fix cases where an inline tag is opened outside and closed inside (reversed)
+  // 3. Fix cases where an inline tag is opened outside and closed inside (reversed) in O(N) linear time.
   // Keep c1 (unchanged text between <itag> and <dtag>) outside the diff wrapper.
-  const reversePattern = new RegExp(
-    `<(${inlineTags})\\b([^>]*?)>${noBlockOrDiff}<(ins|del)\\b([^>]*?)>${noBlockOrDiff}<\\/\\1>${noBlockOrDiff}<\\/\\4>`,
-    "gi",
-  );
-  fixed = fixed.replace(
-    reversePattern,
-    (match, itag, iattrs, c1, dtag, dattrs, c2, c3) => {
-      if (itag.toLowerCase() === "span" && /\bkatex\b/i.test(iattrs)) {
-        return match;
+  const applyStep3Linear = (input: string): string => {
+    const tokens = tokenizeInlineAndBlockTags(input);
+    const out: string[] = [];
+    let cursor = 0;
+    let segStartTokenIdx = 0;
+    let ti = 0;
+
+    while (ti < tokens.length) {
+      const tok = tokens[ti];
+      if (!blockOrDiffStopTags.has(tok.nameLower)) {
+        ti++;
+        continue;
       }
-      // Ensure the initial <itag> stays open across c1 and </itag> closes it rather than an inner <itag> in c2.
-      const c1Depth = getTagDepth(c1, itag);
-      const c2Depth = getTagDepth(c2, itag);
+
       if (
-        c1Depth.depth !== 0 ||
-        c1Depth.minDepth < 0 ||
-        c2Depth.depth !== 0 ||
-        c2Depth.minDepth < 0
+        tok.isClose ||
+        tok.isSelfClosing ||
+        (tok.nameLower !== "ins" && tok.nameLower !== "del")
       ) {
-        return match;
+        segStartTokenIdx = ti + 1;
+        ti++;
+        continue;
       }
-      const dclass = dtag.toLowerCase() === "ins" ? "diffins" : "diffdel";
-      const dOpenAttrs = dattrs.trim() ? dattrs : ` class="${dclass}"`;
-      const openInline = `<${itag}${iattrs}>`;
-      const closeInline = `</${itag}>`;
-      if (!c2.trim()) {
-        return `${openInline}${c1}${c2}${closeInline}<${dtag}${dOpenAttrs}>${c3}</${dtag}>`;
+
+      // tok is an opening <ins>/<del>. Check if it closes before any block/diff tag.
+      let tj = ti + 1;
+      while (
+        tj < tokens.length &&
+        !blockOrDiffStopTags.has(tokens[tj].nameLower)
+      ) {
+        tj++;
       }
-      if (!c3.trim()) {
-        return `${openInline}${c1}<${dtag}${dOpenAttrs}>${c2}${c3}</${dtag}>${closeInline}`;
+
+      if (tj >= tokens.length) {
+        break;
       }
-      return `${openInline}${c1}<${dtag}${dOpenAttrs}>${c2}</${dtag}>${closeInline}<${dtag}${dOpenAttrs}>${c3}</${dtag}>`;
-    },
-  );
+
+      const stopTok = tokens[tj];
+      if (!stopTok.isClose || stopTok.nameLower !== tok.nameLower) {
+        segStartTokenIdx = stopTok.isClose ? tj + 1 : tj;
+        ti = stopTok.isClose ? tj + 1 : tj;
+        continue;
+      }
+
+      // Compute the unique candidate opening inline tag per tag name in (segStartTokenIdx .. ti)
+      const openStacks = new Map<string, number[]>();
+      for (let p = segStartTokenIdx; p < ti; p++) {
+        const pt = tokens[p];
+        if (!inlineTagSet.has(pt.nameLower)) {
+          continue;
+        }
+        if (!pt.isClose) {
+          if (!pt.isSelfClosing) {
+            let st = openStacks.get(pt.nameLower);
+            if (!st) {
+              st = [];
+              openStacks.set(pt.nameLower, st);
+            }
+            st.push(p);
+          }
+        } else {
+          const st = openStacks.get(pt.nameLower);
+          if (st && st.length > 0) {
+            st.pop();
+          }
+        }
+      }
+
+      const candidateIndices: number[] = [];
+      for (const [tagName, st] of openStacks.entries()) {
+        if (st.length === 0) {
+          continue;
+        }
+        const topIdx = st[st.length - 1];
+        if (
+          tagName === "span" &&
+          /\bkatex\b/i.test(tokens[topIdx].attrs)
+        ) {
+          continue;
+        }
+        candidateIndices.push(topIdx);
+      }
+
+      if (candidateIndices.length > 0) {
+        // Scan (ti + 1 .. tj - 1) once to find the first balanced matching </itag> for each tag name
+        const innerDepth = new Map<string, number>();
+        const firstMatchCloseIdx = new Map<string, number>();
+        for (let k = ti + 1; k < tj; k++) {
+          const kt = tokens[k];
+          if (!inlineTagSet.has(kt.nameLower)) {
+            continue;
+          }
+          if (!kt.isClose) {
+            if (!kt.isSelfClosing) {
+              innerDepth.set(
+                kt.nameLower,
+                (innerDepth.get(kt.nameLower) ?? 0) + 1,
+              );
+            }
+          } else {
+            const curD = innerDepth.get(kt.nameLower) ?? 0;
+            if (curD === 0) {
+              if (!firstMatchCloseIdx.has(kt.nameLower)) {
+                firstMatchCloseIdx.set(kt.nameLower, k);
+              }
+            } else {
+              innerDepth.set(kt.nameLower, curD - 1);
+            }
+          }
+        }
+
+        candidateIndices.sort((a, b) => a - b);
+        for (const openIdx of candidateIndices) {
+          const openTok = tokens[openIdx];
+          const closeIdx = firstMatchCloseIdx.get(openTok.nameLower);
+          if (closeIdx === undefined) {
+            continue;
+          }
+          const closeTok = tokens[closeIdx];
+          const c1 = input.slice(openTok.end, tok.start);
+          const c2 = input.slice(tok.end, closeTok.start);
+          const c3 = input.slice(closeTok.end, stopTok.start);
+          const dclass = tok.nameLower === "ins" ? "diffins" : "diffdel";
+          const dOpenAttrs = tok.attrs.trim()
+            ? tok.attrs
+            : ` class="${dclass}"`;
+          const openInline = `<${openTok.rawName}${openTok.attrs}>`;
+          const closeInline = `</${openTok.rawName}>`;
+
+          let replacement: string;
+          if (!c2.trim()) {
+            replacement = `${openInline}${c1}${c2}${closeInline}<${tok.rawName}${dOpenAttrs}>${c3}</${tok.rawName}>`;
+          } else if (!c3.trim()) {
+            replacement = `${openInline}${c1}<${tok.rawName}${dOpenAttrs}>${c2}${c3}</${tok.rawName}>${closeInline}`;
+          } else {
+            replacement = `${openInline}${c1}<${tok.rawName}${dOpenAttrs}>${c2}</${tok.rawName}>${closeInline}<${tok.rawName}${dOpenAttrs}>${c3}</${tok.rawName}>`;
+          }
+
+          out.push(input.slice(cursor, openTok.start), replacement);
+          cursor = stopTok.end;
+          break;
+        }
+      }
+
+      segStartTokenIdx = tj + 1;
+      ti = tj + 1;
+    }
+
+    if (cursor === 0) {
+      return input;
+    }
+    out.push(input.slice(cursor));
+    return out.join("");
+  };
+
+  fixed = applyStep3Linear(fixed);
 
   // 4. Promote internal diffs to block level if they effectively cover the entire content of a block-like element.
   // Use depth-aware findClosing() so nested blocks (e.g. <div><div>...</div></div>) are not cut short at inner close tags.
@@ -4161,28 +4458,172 @@ export function fixInvalidNesting(html: string): string {
   return fixed;
 }
 
+const LIST_CONTAINER_TAGS = new Set(["ol", "ul", "dl"]);
+
+function hasClosingTagInSet(html: string, tagNames: Set<string>): boolean {
+  let i = 0;
+  const len = html.length;
+  while (i < len) {
+    if (html[i] !== "<") {
+      const nextLt = html.indexOf("<", i + 1);
+      if (nextLt === -1) {
+        break;
+      }
+      i = nextLt;
+      continue;
+    }
+    if (html.startsWith("<!--", i)) {
+      const commentEnd = html.indexOf("-->", i + 4);
+      if (commentEnd === -1) {
+        break;
+      }
+      i = commentEnd + 3;
+      continue;
+    }
+    if (html[i + 1] === "/") {
+      const m = /^<\/([a-z][a-z0-9-]*)(?=[\s/>]|$)/i.exec(
+        html.slice(i, i + 32),
+      );
+      if (m && tagNames.has(m[1].toLowerCase())) {
+        return true;
+      }
+    }
+    const tagEnd = findOpeningTagEnd(html, i + 1);
+    if (tagEnd === -1) {
+      break;
+    }
+    i = tagEnd + 1;
+  }
+  return false;
+}
+
 export function normalizeListContainerChanges(html: string): string {
-  return html.replace(
-    /<(ol|ul|dl)([^>]*)>\s*<(ol|ul|dl)([^>]*)>([\s\S]*?)<\/\1>\s*<\/\3>/gi,
-    (match, oldTag, oldAttrs, newTag, newAttrs, listBody) => {
-      if (String(oldTag).toLowerCase() === String(newTag).toLowerCase()) {
-        return match;
-      }
-      // Safety validation check: Ensure the listBody does not contain any other list container tags
-      // to avoid matching across unrelated lists or nested list boundaries.
-      if (/<(ol|ul|dl)\b/i.test(listBody) || /<\/(ol|ul|dl)>/i.test(listBody)) {
-        return match;
-      }
-      return createStructuralListContainerDiff(
+  const out: string[] = [];
+  let cursor = 0;
+  const openListRe = /<(ol|ul|dl)(?=[\s/>])/gi;
+
+  while (cursor < html.length) {
+    openListRe.lastIndex = cursor;
+    const m = openListRe.exec(html);
+    if (!m) {
+      out.push(html.slice(cursor));
+      break;
+    }
+
+    const oldStart = m.index;
+    const oldTag = m[1];
+    const oldTagLower = oldTag.toLowerCase();
+    const oldTagEnd = findOpeningTagEnd(html, oldStart);
+    if (oldTagEnd === -1) {
+      out.push(html.slice(cursor));
+      break;
+    }
+
+    if (html[oldTagEnd - 1] === "/") {
+      out.push(html.slice(cursor, oldTagEnd + 1));
+      cursor = oldTagEnd + 1;
+      continue;
+    }
+
+    const oldCloseEnd = findClosing(html, oldStart, oldTagLower);
+    if (oldCloseEnd === -1) {
+      out.push(html.slice(cursor, oldTagEnd + 1));
+      cursor = oldTagEnd + 1;
+      continue;
+    }
+
+    const oldCloseStart = html.lastIndexOf("</", oldCloseEnd - 1);
+    if (oldCloseStart <= oldTagEnd) {
+      out.push(html.slice(cursor, oldCloseEnd));
+      cursor = oldCloseEnd;
+      continue;
+    }
+
+    const oldAttrs = html.slice(oldStart + 1 + oldTag.length, oldTagEnd);
+    const oldInner = html.slice(oldTagEnd + 1, oldCloseStart);
+
+    // Check if oldInner immediately opens a different list container tag (<ol|ul|dl>)
+    let innerPos = 0;
+    while (innerPos < oldInner.length && /\s/.test(oldInner[innerPos])) {
+      innerPos++;
+    }
+    const newOpenMatch = /^<(ol|ul|dl)(?=[\s/>])/i.exec(
+      oldInner.slice(innerPos, innerPos + 16),
+    );
+    if (!newOpenMatch) {
+      out.push(html.slice(cursor, oldTagEnd + 1));
+      cursor = oldTagEnd + 1;
+      continue;
+    }
+
+    const newTag = newOpenMatch[1];
+    const newTagLower = newTag.toLowerCase();
+    if (newTagLower === oldTagLower) {
+      out.push(html.slice(cursor, oldTagEnd + 1));
+      cursor = oldTagEnd + 1;
+      continue;
+    }
+
+    const newTagEndInInner = findOpeningTagEnd(oldInner, innerPos);
+    if (newTagEndInInner === -1 || oldInner[newTagEndInInner - 1] === "/") {
+      out.push(html.slice(cursor, oldTagEnd + 1));
+      cursor = oldTagEnd + 1;
+      continue;
+    }
+
+    // Check if </newTag> immediately follows </oldTag>
+    let afterPos = oldCloseEnd;
+    while (afterPos < html.length && /\s/.test(html[afterPos])) {
+      afterPos++;
+    }
+    const newCloseMatch = new RegExp(`^<\\/${newTag}(?=[\\s>])`, "i").exec(
+      html.slice(afterPos, afterPos + 16),
+    );
+    if (!newCloseMatch) {
+      out.push(html.slice(cursor, oldTagEnd + 1));
+      cursor = oldTagEnd + 1;
+      continue;
+    }
+
+    const newCloseEnd = findOpeningTagEnd(html, afterPos);
+    if (newCloseEnd === -1) {
+      out.push(html.slice(cursor, oldTagEnd + 1));
+      cursor = oldTagEnd + 1;
+      continue;
+    }
+
+    const newAttrs = oldInner.slice(
+      innerPos + 1 + newTag.length,
+      newTagEndInInner,
+    );
+    const listBody = oldInner.slice(newTagEndInInner + 1);
+
+    // Safety validation: ensure listBody contains no other list container tags
+    // so normal nested lists (e.g. <ol><li><ul>...</ul></li></ol>) are never rewritten.
+    if (
+      hasOpeningTagInSet(listBody, LIST_CONTAINER_TAGS) ||
+      hasClosingTagInSet(listBody, LIST_CONTAINER_TAGS)
+    ) {
+      out.push(html.slice(cursor, oldTagEnd + 1));
+      cursor = oldTagEnd + 1;
+      continue;
+    }
+
+    out.push(
+      html.slice(cursor, oldStart),
+      createStructuralListContainerDiff(
         oldTag,
         oldAttrs,
         listBody,
         newTag,
         newAttrs,
         listBody,
-      );
-    },
-  );
+      ),
+    );
+    cursor = newCloseEnd + 1;
+  }
+
+  return out.join("");
 }
 
 export function createStructuralListContainerDiff(
@@ -4193,8 +4634,16 @@ export function createStructuralListContainerDiff(
   newAttrs: string,
   newBody: string,
 ): string {
-  const oldList = `<${oldTag}${oldAttrs}>${oldBody}</${oldTag}>`;
-  const newList = `<${newTag}${newAttrs}>${newBody}</${newTag}>`;
+  // Strip opposite-polarity diff elements before wrapping so flattenDiffNesting
+  // never splits the outer <del>/<ins> across <ol>/<ul>/<li> boundaries.
+  const cleanOldBody = balanceDiffTags(
+    cleanInnerDiffTags(stripDiffElements(oldBody, "ins"), "ins"),
+  );
+  const cleanNewBody = balanceDiffTags(
+    cleanInnerDiffTags(stripDiffElements(newBody, "del"), "del"),
+  );
+  const oldList = `<${oldTag}${oldAttrs}>${cleanOldBody}</${oldTag}>`;
+  const newList = `<${newTag}${newAttrs}>${cleanNewBody}</${newTag}>`;
   return `<del class="diffdel diff-block diff-list-container-change diff-list-container-change-old">${oldList}</del><ins class="diffins diff-block diff-list-container-change diff-list-container-change-new">${newList}</ins>`;
 }
 
