@@ -26,6 +26,55 @@ import * as crypto from "crypto";
 import { escapeHtml } from "./sanitizer";
 
 /**
+ * Validates and sanitizes a user-configured CSS color string to prevent CSS injection
+ * inside the nonce-blessed <style> block. Returns "" if the value is not a safe color.
+ */
+export function sanitizeCssColor(value: string): string {
+  if (typeof value !== "string") {
+    return "";
+  }
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 100) {
+    return "";
+  }
+  // Reject any characters that could break out of a CSS declaration or invoke url()/comments
+  if (/[;{}<>\\"'`\r\n]|\/\*|\*\/|url\s*\(|expression\s*\(|@import/i.test(trimmed)) {
+    return "";
+  }
+
+  // Hex colors: #rgb, #rgba, #rrggbb, #rrggbbaa
+  if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed)) {
+    return trimmed;
+  }
+  // rgb() / rgba()
+  if (
+    /^rgba?\(\s*(?:\d{1,3}(?:\.\d+)?%?(?:\s*,\s*|\s+)){2}\d{1,3}(?:\.\d+)?%?(?:\s*[,/]\s*(?:0|1|0?\.\d+|\d{1,3}(?:\.\d+)?%))?\s*\)$/i.test(
+      trimmed,
+    )
+  ) {
+    return trimmed;
+  }
+  // hsl() / hsla()
+  if (
+    /^hsla?\(\s*\d{1,3}(?:\.\d+)?(?:deg|rad|grad|turn)?(?:\s*,\s*|\s+)\d{1,3}(?:\.\d+)?%(?:\s*,\s*|\s+)\d{1,3}(?:\.\d+)?%(?:\s*[,/]\s*(?:0|1|0?\.\d+|\d{1,3}(?:\.\d+)?%))?\s*\)$/i.test(
+      trimmed,
+    )
+  ) {
+    return trimmed;
+  }
+  // CSS named colors (alphabetic only, e.g. transparent, lightgreen, rebeccapurple)
+  if (/^[a-zA-Z]{3,24}$/.test(trimmed)) {
+    return trimmed;
+  }
+  // Safe CSS custom property reference: var(--vscode-...)
+  if (/^var\(--[a-zA-Z0-9-]{1,64}\)$/.test(trimmed)) {
+    return trimmed;
+  }
+
+  return "";
+}
+
+/**
  * Generates the full HTML content for the webview.
  *
  * @param diffHtml - The computed HTML difference.
@@ -80,6 +129,9 @@ export function getWebviewContent(
     });
     return text;
   };
+
+  const safeInsertedColor = sanitizeCssColor(insertedColor);
+  const safeDeletedColor = sanitizeCssColor(deletedColor);
 
   const safeLeft = escapeHtml(
     leftLabel === "Original" ? t("Original") : leftLabel,
@@ -172,8 +224,8 @@ export function getWebviewContent(
     <!-- KaTeX CSS (inlined with absolute font URIs for webview compatibility) -->
     <style nonce="${nonce}">${katexCssInline.replace(/<\s*\/\s*style/gi, "\\3c /style")}</style>
     <!-- Highlight.js CSS -->
-    <link rel="stylesheet" href="${hljsLightCssUri}" media="(prefers-color-scheme: light)">
-    <link rel="stylesheet" href="${hljsDarkCssUri}" media="(prefers-color-scheme: dark)">
+    <link id="hljs-light-theme" rel="stylesheet" href="${hljsLightCssUri}" media="(prefers-color-scheme: light)">
+    <link id="hljs-dark-theme" rel="stylesheet" href="${hljsDarkCssUri}" media="(prefers-color-scheme: dark)">
     <!-- Mermaid JS -->
     <script nonce="${nonce}" src="${mermaidJsUri}"></script>
     <!-- Marp CSS -->
@@ -894,7 +946,8 @@ export function getWebviewContent(
 
 
         /* Container Borders for Block Diffs (Alerts, Code, Mermaid) */
-        :is(.markdown-alert, .mermaid, pre, .code-block-wrapper):is(:has(ins), :has(del), :parent(ins), :parent(del), .diffins, .diffdel) {
+        :is(.markdown-alert, .mermaid, pre, .code-block-wrapper):is(:has(ins), :has(del), .diffins, .diffdel),
+        :is(ins, del, .diffins, .diffdel) > :is(.markdown-alert, .mermaid, pre, .code-block-wrapper) {
             position: relative;
         }
 
@@ -903,20 +956,16 @@ export function getWebviewContent(
            monochrome full border when ins/del are present inside — the inline markers
            already convey the change. A border is only applied when the WHOLE block is
            new/deleted (i.e. the pre itself is wrapped in ins/del, handled elsewhere). */
-        :is(.mermaid):is(:has(ins), :has(.diffins), :parent(:is(ins, .diffins))) {
+        .mermaid:is(:has(ins), :has(.diffins)),
+        :is(ins, .diffins) > .mermaid {
             border: 1px solid rgba(34, 197, 94, 0.6);
         }
-        :is(.mermaid):is(:has(del), :has(.diffdel), :parent(:is(del, .diffdel))) {
+        .mermaid:is(:has(del), :has(.diffdel)),
+        :is(del, .diffdel) > .mermaid {
             border: 1px solid rgba(239, 68, 68, 0.6);
         }
 
-        /* Alerts get their characteristic left bar colored, but NO full border to avoid double lines */
-        :is(.markdown-alert):is(:has(ins), :has(.diffins), :parent(:is(ins, .diffins))) {
-            /* Keep original semantic colors (Note:Blue, Warning:Yellow, etc.) */
-        }
-        :is(.markdown-alert):is(:has(del), :has(.diffdel), :parent(:is(del, .diffdel))) {
-            /* Keep original semantic colors */
-        }
+        /* Alerts keep their characteristic semantic left bar colors (Note:Blue, Warning:Yellow, etc.) */
 
 
         /* Math Block (KaTeX) Specifics: Keep it clean and transparent by default */
@@ -949,14 +998,16 @@ export function getWebviewContent(
         }
 
         /* Refactored tints using background gradients to avoid pseudo-element conflicts */
-        :is(.mermaid):is(:has(ins), :has(.diffins), :parent(:is(ins, .diffins))),
-        :is(.markdown-alert):is(:parent(:is(ins, .diffins))) {
+        .mermaid:is(:has(ins), :has(.diffins)),
+        :is(ins, .diffins) > .mermaid,
+        :is(ins, .diffins) > .markdown-alert {
            background-image: linear-gradient(rgba(34, 197, 94, 0.1), rgba(34, 197, 94, 0.1));
            position: relative;
         }
 
-        :is(.mermaid):is(:has(del), :has(.diffdel), :parent(:is(del, .diffdel))),
-        :is(.markdown-alert):is(:parent(:is(del, .diffdel))) {
+        .mermaid:is(:has(del), :has(.diffdel)),
+        :is(del, .diffdel) > .mermaid,
+        :is(del, .diffdel) > .markdown-alert {
            background-image: linear-gradient(rgba(239, 68, 68, 0.1), rgba(239, 68, 68, 0.1));
            position: relative;
         }
@@ -994,9 +1045,10 @@ export function getWebviewContent(
           max-width: 100%;
         }
 
-        /* Ensure math blocks in diffs are always full-width to allow centering */
+        /* Ensure math blocks and horizontal rules in diffs are always full-width */
         :is(ins, del):has(> .katex-block),
-        :is(ins, del):has(> .katex-display) {
+        :is(ins, del):has(> .katex-display),
+        :is(ins, del):has(> hr) {
             width: 100%;
         }
 
@@ -1071,22 +1123,20 @@ export function getWebviewContent(
         }
         :is(del.diffdel.diff-block, del.diffmod.diff-block, ins.diffins.diff-block, ins.diffmod.diff-block):has(> pre) {
           padding: 0;
-          overflow: hidden;
         }
         :is(del.diffdel.diff-block, del.diffmod.diff-block, ins.diffins.diff-block, ins.diffmod.diff-block):has(> pre) > pre {
           margin: 0;
           border: none;
-          border-radius: 0;
+          border-radius: 3px;
           background-color: transparent;
         }
         :is(del.diffdel.diff-block, del.diffmod.diff-block, ins.diffins.diff-block, ins.diffmod.diff-block):has(> .katex-block) {
           padding: 0;
-          overflow: hidden;
         }
         :is(del.diffdel.diff-block, del.diffmod.diff-block, ins.diffins.diff-block, ins.diffmod.diff-block):has(> .katex-block) > .katex-block {
           margin: 0;
           border: none;
-          border-radius: 0;
+          border-radius: 3px;
           background-color: transparent;
         }
         body.inline-mode #right-pane :is(del.diffdel.diff-block, del.diffmod.diff-block, ins.diffins.diff-block, ins.diffmod.diff-block) {
@@ -1220,6 +1270,7 @@ export function getWebviewContent(
             font-size: 11px;
             border-radius: 4px;
             user-select: none;
+            list-style: none;
         }
         .fold-placeholder:hover {
             background-color: var(--vscode-editor-selectionBackground);
@@ -1477,7 +1528,10 @@ export function getWebviewContent(
             padding: 8px;
             resize: vertical;
             min-height: 80px;
-            min-width: 300px;
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
             outline: none;
         }
         .block-editor-textarea:focus {
@@ -1516,7 +1570,8 @@ export function getWebviewContent(
             margin-bottom: var(--markdown-block-spacing);
             border: 1px solid var(--vscode-panel-border);
             border-radius: 4px;
-            overflow: hidden;
+            overflow: visible;
+            box-sizing: border-box;
             background-color: var(--vscode-textCodeBlock-background, var(--markdown-raised-background));
             position: relative;
             z-index: 1500;
@@ -1531,6 +1586,7 @@ export function getWebviewContent(
             align-items: center;
             min-height: 100px;
             overflow: hidden;
+            border-radius: 3px;
             padding: 20px;
             background-image: 
                 linear-gradient(45deg, rgba(128, 128, 128, 0.1) 25%, transparent 25%),
@@ -1836,18 +1892,28 @@ export function getWebviewContent(
         .markdown-alert-caution { border-color: #d1242f; }
         .markdown-alert-caution .markdown-alert-title { color: #d1242f; }
 
-        /* Dark Mode Adjustments (approximate VS Code colors) */
+        /* Dark Mode Adjustments (honor VS Code theme classes first, fallback to prefers-color-scheme) */
+        body:is(.vscode-dark, .vscode-high-contrast) .markdown-alert-note { border-color: #2f81f7; }
+        body:is(.vscode-dark, .vscode-high-contrast) .markdown-alert-note .markdown-alert-title { color: #2f81f7; }
+        body:is(.vscode-dark, .vscode-high-contrast) .markdown-alert-tip { border-color: #3fb950; }
+        body:is(.vscode-dark, .vscode-high-contrast) .markdown-alert-tip .markdown-alert-title { color: #3fb950; }
+        body:is(.vscode-dark, .vscode-high-contrast) .markdown-alert-important { border-color: #a371f7; }
+        body:is(.vscode-dark, .vscode-high-contrast) .markdown-alert-important .markdown-alert-title { color: #a371f7; }
+        body:is(.vscode-dark, .vscode-high-contrast) .markdown-alert-warning { border-color: #d29922; }
+        body:is(.vscode-dark, .vscode-high-contrast) .markdown-alert-warning .markdown-alert-title { color: #d29922; }
+        body:is(.vscode-dark, .vscode-high-contrast) .markdown-alert-caution { border-color: #f85149; }
+        body:is(.vscode-dark, .vscode-high-contrast) .markdown-alert-caution .markdown-alert-title { color: #f85149; }
         @media (prefers-color-scheme: dark) {
-            .markdown-alert-note { border-color: #2f81f7; }
-            .markdown-alert-note .markdown-alert-title { color: #2f81f7; }
-            .markdown-alert-tip { border-color: #3fb950; }
-            .markdown-alert-tip .markdown-alert-title { color: #3fb950; }
-            .markdown-alert-important { border-color: #a371f7; }
-            .markdown-alert-important .markdown-alert-title { color: #a371f7; }
-            .markdown-alert-warning { border-color: #d29922; }
-            .markdown-alert-warning .markdown-alert-title { color: #d29922; }
-            .markdown-alert-caution { border-color: #f85149; }
-            .markdown-alert-caution .markdown-alert-title { color: #f85149; }
+            body:not(.vscode-light):not(.vscode-high-contrast-light) .markdown-alert-note { border-color: #2f81f7; }
+            body:not(.vscode-light):not(.vscode-high-contrast-light) .markdown-alert-note .markdown-alert-title { color: #2f81f7; }
+            body:not(.vscode-light):not(.vscode-high-contrast-light) .markdown-alert-tip { border-color: #3fb950; }
+            body:not(.vscode-light):not(.vscode-high-contrast-light) .markdown-alert-tip .markdown-alert-title { color: #3fb950; }
+            body:not(.vscode-light):not(.vscode-high-contrast-light) .markdown-alert-important { border-color: #a371f7; }
+            body:not(.vscode-light):not(.vscode-high-contrast-light) .markdown-alert-important .markdown-alert-title { color: #a371f7; }
+            body:not(.vscode-light):not(.vscode-high-contrast-light) .markdown-alert-warning { border-color: #d29922; }
+            body:not(.vscode-light):not(.vscode-high-contrast-light) .markdown-alert-warning .markdown-alert-title { color: #d29922; }
+            body:not(.vscode-light):not(.vscode-high-contrast-light) .markdown-alert-caution { border-color: #f85149; }
+            body:not(.vscode-light):not(.vscode-high-contrast-light) .markdown-alert-caution .markdown-alert-title { color: #f85149; }
         }
 
         .jump-highlight {
@@ -2231,11 +2297,11 @@ export function getWebviewContent(
             margin: 0 2px;
         }
         :root {
-            ${insertedColor ? `--custom-ins-bg: ${escapeHtml(insertedColor)};` : ""}
-            ${deletedColor ? `--custom-del-bg: ${escapeHtml(deletedColor)};` : ""}
+            ${safeInsertedColor ? `--custom-ins-bg: ${safeInsertedColor};` : ""}
+            ${safeDeletedColor ? `--custom-del-bg: ${safeDeletedColor};` : ""}
         }
-        ${insertedColor ? `ins.diffins, ins.diffmod, .diff-col-ins { background-color: var(--custom-ins-bg) !important; }` : ""}
-        ${deletedColor ? `del.diffdel, del.diffmod, .diff-col-del { background-color: var(--custom-del-bg) !important; }` : ""}
+        ${safeInsertedColor ? `ins.diffins, ins.diffmod, .diff-col-ins { background-color: var(--custom-ins-bg) !important; }` : ""}
+        ${safeDeletedColor ? `del.diffdel, del.diffmod, .diff-col-del { background-color: var(--custom-del-bg) !important; }` : ""}
     </style>
 </head>
 <body class="VRT_LAYOUT_CLASS ${defaultViewMode === "inline" ? "inline-mode" : ""} ${marpCss ? "marp-mode" : ""} ${showGutterMarkers ? "show-gutter-markers" : ""} ${showGitBlame ? "show-git-blame" : ""}">
@@ -2581,7 +2647,8 @@ export function getWebviewContent(
                 cleanupGhosts();
                 scaleSlides();
             }
-            // Recalculate changes because visibility changed
+            // Recalculate changes and rebuild MDX tabs because visibility changed
+            initMdxTabs();
             scheduleLayoutRefresh();
             updateOverviewRulerVisibility();
             updateBreadcrumbs(leftPane, leftBreadcrumbs);
@@ -2664,7 +2731,7 @@ export function getWebviewContent(
               persistViewState();
         };
 
-        function applyFolding(pane, enable, paneType) {
+        function applyFolding(pane, enable, paneType, foldKeyPrefix = 'root') {
             // Remove existing placeholders (Only needed at top level really, but safe here)
             // Note: If recursing, parent already cleared *descendant* placeholders?
             // querySelectorAll is deep. So top level call clears everything.
@@ -2678,12 +2745,37 @@ export function getWebviewContent(
                 el.classList.remove('folded-region-item');
                 el.style.display = '';
             });
+            // Restore any temporary <ol> item value attributes set while folding
+            pane.querySelectorAll('li[data-fold-temp-value="true"]').forEach(li => {
+                li.removeAttribute('value');
+                li.removeAttribute('data-fold-temp-value');
+            });
 
             if (!enable) return 0;
 
             const children = Array.from(pane.children);
             let noChangeBlock = [];
             let totalFolded = 0;
+            let foldGroupSeq = 0;
+
+            // Snapshot original 1-based numbering for <ol> items before hiding/inserting placeholders
+            let olItemNumbers = null;
+            if (pane.tagName === 'OL') {
+                olItemNumbers = new Map();
+                const startAttr = Number.parseInt(pane.getAttribute('start') || '1', 10);
+                let currentNum = Number.isNaN(startAttr) ? 1 : startAttr;
+                children.forEach(ch => {
+                    if (ch.tagName === 'LI') {
+                        const explicitVal = ch.getAttribute('value');
+                        if (explicitVal !== null) {
+                            const parsed = Number.parseInt(explicitVal, 10);
+                            if (!Number.isNaN(parsed)) currentNum = parsed;
+                        }
+                        olItemNumbers.set(ch, currentNum);
+                        currentNum++;
+                    }
+                });
+            }
             
             const hasContent = (el) => {
                 if (el.querySelector('img, table, iframe, svg, canvas, .image-diff-block')) return true;
@@ -2733,29 +2825,91 @@ export function getWebviewContent(
                         return;
                     }
 
-                     const visibleToHide = toHide.filter(el => {
-                          if (hasContent(el)) return true;
-                          // Changes are already filtered out logic-wise, but excluding valid change tags 
-                          // from "unchanged block count" is safer for symmetric logic.
-                          if (el.tagName === 'INS' || el.tagName === 'DEL') return false;
-                          return false;
-                     });
+                    const visibleToHide = toHide.filter(el => {
+                        if (hasContent(el)) return true;
+                        // Changes are already filtered out logic-wise, but excluding valid change tags 
+                        // from "unchanged block count" is safer for symmetric logic.
+                        if (el.tagName === 'INS' || el.tagName === 'DEL') return false;
+                        return false;
+                    });
 
-                     const firstHidden = toHide[0];
-                     if (firstHidden) {
-                         const isList = pane.tagName === 'UL' || pane.tagName === 'OL';
-                         const placeholder = document.createElement(isList ? 'li' : 'div');
-                         placeholder.className = 'fold-placeholder';
-                         placeholder.textContent = t("{0} unchanged blocks", visibleToHide.length);
-                         placeholder.title = t("Click to expand");
-                         placeholder.onclick = (e) => {
-                             e.stopPropagation(); // Prevent parent clicks
-                             toHide.forEach(el => el.style.display = '');
-                             placeholder.remove();
-                             scheduleAsyncLayoutRefresh();
-                         };
-                         pane.insertBefore(placeholder, firstHidden);
-                     }
+                    // Never emit a "0 unchanged blocks" placeholder when all candidates are empty/insignificant
+                    if (visibleToHide.length === 0) {
+                        noChangeBlock = [];
+                        return;
+                    }
+
+                    const adjustedOlItems = [];
+                    if (pane.tagName === 'OL' && olItemNumbers) {
+                        const hiddenSet = new Set(toHide);
+                        // Preserve original item numbers for every kept <li> appearing after the first hidden item
+                        let seenHidden = false;
+                        noChangeBlock.forEach(item => {
+                            if (hiddenSet.has(item)) {
+                                seenHidden = true;
+                            } else if (seenHidden && item.tagName === 'LI' && olItemNumbers.has(item) && !item.hasAttribute('value')) {
+                                item.setAttribute('value', String(olItemNumbers.get(item)));
+                                item.setAttribute('data-fold-temp-value', 'true');
+                                adjustedOlItems.push(item);
+                            }
+                        });
+                        // Also preserve the first visible <li> after this block if none after hidden was in noChangeBlock
+                        const lastBlockEl = noChangeBlock[noChangeBlock.length - 1];
+                        let nextEl = lastBlockEl ? lastBlockEl.nextElementSibling : null;
+                        while (nextEl && nextEl.tagName !== 'LI') {
+                            nextEl = nextEl.nextElementSibling;
+                        }
+                        if (nextEl && olItemNumbers.has(nextEl) && !nextEl.hasAttribute('value')) {
+                            nextEl.setAttribute('value', String(olItemNumbers.get(nextEl)));
+                            nextEl.setAttribute('data-fold-temp-value', 'true');
+                            adjustedOlItems.push(nextEl);
+                        }
+                    }
+
+                    const firstHidden = toHide[0];
+                    if (firstHidden) {
+                        const isList = pane.tagName === 'UL' || pane.tagName === 'OL';
+                        const placeholder = document.createElement(isList ? 'li' : 'div');
+                        const foldKey = foldKeyPrefix + ':' + (foldGroupSeq++);
+                        placeholder.className = 'fold-placeholder';
+                        placeholder.setAttribute('data-fold-key', foldKey);
+                        if (isList) {
+                            placeholder.style.listStyle = 'none';
+                            placeholder.style.counterIncrement = 'none';
+                        }
+                        placeholder.textContent = t("{0} unchanged blocks", visibleToHide.length);
+                        placeholder.title = t("Click to expand");
+
+                        const expandRegion = () => {
+                            toHide.forEach(el => {
+                                el.style.display = '';
+                                el.classList.remove('folded-region-item');
+                            });
+                            adjustedOlItems.forEach(li => {
+                                if (li.getAttribute('data-fold-temp-value') === 'true') {
+                                    li.removeAttribute('value');
+                                    li.removeAttribute('data-fold-temp-value');
+                                }
+                            });
+                            placeholder.remove();
+                        };
+                        placeholder._expandFoldRegion = expandRegion;
+
+                        placeholder.onclick = (e) => {
+                            e.stopPropagation(); // Prevent parent clicks
+                            expandRegion();
+                            // Keep split panes symmetrically expanded so scroll-sync anchors stay aligned
+                            const otherRoot = paneType === 'original' ? rightContent : leftContent;
+                            if (otherRoot) {
+                                const counterpart = otherRoot.querySelector('.fold-placeholder[data-fold-key="' + foldKey + '"]');
+                                if (counterpart && typeof counterpart._expandFoldRegion === 'function') {
+                                    counterpart._expandFoldRegion();
+                                }
+                            }
+                            scheduleAsyncLayoutRefresh();
+                        };
+                        pane.insertBefore(placeholder, firstHidden);
+                    }
 
                     toHide.forEach(el => {
                         el.style.display = 'none';
@@ -2766,7 +2920,7 @@ export function getWebviewContent(
                 noChangeBlock = [];
             };
 
-            children.forEach(child => {
+            children.forEach((child, childIdx) => {
                 // Check if child has changes RELEVANT to this pane
                 let hasChange = false;
                 
@@ -2808,7 +2962,7 @@ export function getWebviewContent(
                     // Recursion: Check for nested folding opportunities
                     const safeTags = ['DIV', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'MAIN', 'UL', 'OL'];
                     if (safeTags.includes(child.tagName)) {
-                        totalFolded += applyFolding(child, enable, paneType);
+                        totalFolded += applyFolding(child, enable, paneType, foldKeyPrefix + '/' + childIdx);
                     }
                 }
             });
@@ -2833,6 +2987,7 @@ export function getWebviewContent(
 
         const getChangeKind = (el) => {
           if (!el || !el.tagName) return null;
+          if (el.classList?.contains('image-diff-block')) return 'mod';
           if (el.tagName === 'INS' || el.classList?.contains('fm-new') || el.classList?.contains('diffins')) return 'ins';
           if (el.tagName === 'DEL' || el.classList?.contains('fm-old') || el.classList?.contains('diffdel')) return 'del';
           return null;
@@ -2840,6 +2995,27 @@ export function getWebviewContent(
 
         const clearSelectedChangeClasses = (el) => {
           el.classList.remove('selected-change', 'selected-ins', 'selected-del', 'selected-mod');
+        };
+
+        const applySelectedGroupClasses = (group) => {
+          if (!group || group.length === 0) return;
+          const hasIns = group.some(item => item.kind === 'ins');
+          const hasDel = group.some(item => item.kind === 'del');
+          const hasMod = group.some(item => item.kind === 'mod');
+          const selectedKindClass = (hasMod || (hasIns && hasDel))
+            ? 'selected-mod'
+            : hasIns
+              ? 'selected-ins'
+              : hasDel
+                ? 'selected-del'
+                : '';
+          group.forEach(item => {
+            const el = item.el || item;
+            el.classList.add('selected-change');
+            if (selectedKindClass) {
+              el.classList.add(selectedKindClass);
+            }
+          });
         };
 
         // --- Navigation Logic ---
@@ -3072,10 +3248,8 @@ export function getWebviewContent(
                     }
                     if (newIndex >= 0) {
                         currentChangeIndex = newIndex;
-                        // Re-apply highlight without scrolling
-                        changeElements[currentChangeIndex].forEach(item => {
-                            (item.el || item).classList.add('selected-change');
-                        });
+                        // Re-apply highlight (including kind class) without scrolling
+                        applySelectedGroupClasses(changeElements[currentChangeIndex]);
                         updateStatus();
                     } else {
                         statusMsg.textContent = t("Found {0} groups", changeElements.length);
@@ -3090,10 +3264,8 @@ export function getWebviewContent(
                     }
                     if (newIndex >= 0) {
                         currentChangeIndex = newIndex;
-                        // Re-apply highlight without scrolling
-                        changeElements[currentChangeIndex].forEach(item => {
-                            (item.el || item).classList.add('selected-change');
-                        });
+                        // Re-apply highlight (including kind class) without scrolling
+                        applySelectedGroupClasses(changeElements[currentChangeIndex]);
                         updateStatus();
                     } else {
                         statusMsg.textContent = t("Found {0} groups", changeElements.length);
@@ -3205,7 +3377,8 @@ export function getWebviewContent(
 
                   const hasIns = paneItems.some(item => item.kind === 'ins');
                   const hasDel = paneItems.some(item => item.kind === 'del');
-                  const markerKind = hasIns && hasDel ? 'mod' : hasIns ? 'ins' : hasDel ? 'del' : null;
+                  const hasMod = paneItems.some(item => item.kind === 'mod');
+                  const markerKind = (hasMod || (hasIns && hasDel)) ? 'mod' : hasIns ? 'ins' : hasDel ? 'del' : null;
                   if (!markerKind) return;
 
                   const markerHeightPx = Math.min(
@@ -3438,58 +3611,81 @@ export function getWebviewContent(
         function initMdxTabs() {
             const containers = document.querySelectorAll('.mdx-tabs-container');
             containers.forEach((container) => {
-                if (container.querySelector('.mdx-tab-bar')) return;
-                
+                const existingTabBar = Array.from(container.children).find(
+                    ch => ch.classList && ch.classList.contains('mdx-tab-bar'),
+                );
+                const prevActiveBtn = existingTabBar
+                    ? existingTabBar.querySelector('.mdx-tab-button.active')
+                    : null;
+                const prevActiveVal = prevActiveBtn
+                    ? prevActiveBtn.getAttribute('data-value')
+                    : null;
+                if (existingTabBar) {
+                    existingTabBar.remove();
+                }
+
+                const allDirectContents = Array.from(container.querySelectorAll('.mdx-tab-content'))
+                    .filter(el => el.closest('.mdx-tabs-container') === container);
+                allDirectContents.forEach(c => c.classList.remove('active'));
+
                 const isInlineMode = document.body.classList.contains('inline-mode');
-                const contents = Array.from(container.querySelectorAll('.mdx-tab-content'))
-                    .filter(el => {
-                        if (el.closest('.mdx-tabs-container') !== container) return false;
-                        if (!isInlineMode) {
-                            if (container.closest('#left-pane') && el.closest('ins')) return false;
-                            if (container.closest('#right-pane') && el.closest('del')) return false;
-                        }
-                        return true;
-                    });
+                const contents = allDirectContents.filter(el => {
+                    if (!isInlineMode) {
+                        if (container.closest('#left-pane') && el.closest('ins')) return false;
+                        if (container.closest('#right-pane') && el.closest('del')) return false;
+                    }
+                    return true;
+                });
                 if (contents.length === 0) return;
-                
+
                 const tabBar = document.createElement('div');
                 tabBar.className = 'mdx-tab-bar';
-                
+
+                const hasPrevMatch = prevActiveVal !== null &&
+                    contents.some((c, i) => (c.getAttribute('data-value') || String(i)) === prevActiveVal);
+                const hasDefaultAttr = contents.some(c => c.getAttribute('data-default') === 'true');
+
                 contents.forEach((content, contentIdx) => {
                     const label = content.getAttribute('data-label') || 'Tab';
                     const val = content.getAttribute('data-value') || String(contentIdx);
                     const isDefault = content.getAttribute('data-default') === 'true';
-                    
+
                     const button = document.createElement('button');
                     button.className = 'mdx-tab-button';
                     button.textContent = label;
                     button.setAttribute('data-value', val);
-                    
+
                     button.onclick = (e) => {
                         e.stopPropagation();
                         tabBar.querySelectorAll('.mdx-tab-button').forEach(btn => btn.classList.remove('active'));
                         contents.forEach(c => c.classList.remove('active'));
-                        
+
                         button.classList.add('active');
                         content.classList.add('active');
+
+                        if (content.querySelector('.mermaid[data-original-content]')) {
+                            requestAnimationFrame(() => fixMermaid(content));
+                        }
+                        scheduleAsyncLayoutRefresh();
                     };
-                    
+
                     tabBar.appendChild(button);
-                    
-                    const shouldActivate = isDefault || (contentIdx === 0 && !contents.some(c => c.getAttribute('data-default') === 'true'));
+
+                    const shouldActivate = hasPrevMatch
+                        ? val === prevActiveVal
+                        : (isDefault || (contentIdx === 0 && !hasDefaultAttr));
                     if (shouldActivate) {
                         button.classList.add('active');
                         content.classList.add('active');
                     }
                 });
-                
+
                 container.insertBefore(tabBar, container.firstChild);
             });
         }
 
         window.addEventListener('load', () => {
           noteRuntimeEvent('window-load');
-          initMdxTabs();
           scheduleAsyncLayoutRefresh();
         });
         window.setTimeout(() => {
@@ -3506,23 +3702,13 @@ export function getWebviewContent(
             const group = changeElements[index];
             if (!group || group.length === 0) return;
 
-          const hasIns = group.some(item => item.kind === 'ins');
-          const hasDel = group.some(item => item.kind === 'del');
-          const selectedKindClass = hasIns && hasDel ? 'selected-mod' : hasIns ? 'selected-ins' : hasDel ? 'selected-del' : '';
-
             const firstItem = group[0];
             const targetPane = firstItem.pane || rightPane; // Default to right pane for inline
             const groupMetrics = getGroupPaneMetrics(group, targetPane);
             if (!groupMetrics) return;
             
             // Apply persistent highlight
-            group.forEach(item => {
-                const el = item.el || item;
-                el.classList.add('selected-change');
-            if (selectedKindClass) {
-              el.classList.add(selectedKindClass);
-            }
-            });
+            applySelectedGroupClasses(group);
 
             const targetScrollTop = getGroupTargetScrollTop(groupMetrics, targetPane);
             targetPane.scrollTop = targetScrollTop;
@@ -3628,19 +3814,25 @@ export function getWebviewContent(
         let cachedScrollAnchors = [];
 
         const getScrollAnchorPairs = () => {
+          const leftChildren = Array.from(leftContent.children).filter(
+            el => !el.classList || !el.classList.contains('fold-placeholder'),
+          );
+          const rightChildren = Array.from(rightContent.children).filter(
+            el => !el.classList || !el.classList.contains('fold-placeholder'),
+          );
           const cacheKey = [
             leftPane.scrollHeight,
             rightPane.scrollHeight,
             leftPane.clientWidth,
             rightPane.clientWidth,
+            leftChildren.length,
+            rightChildren.length,
           ].join(':');
           if (cacheKey === cachedScrollAnchorKey) {
             return cachedScrollAnchors;
           }
 
           const pairs = [];
-          const leftChildren = leftContent.children;
-          const rightChildren = rightContent.children;
           const count = Math.min(leftChildren.length, rightChildren.length);
 
           for (let i = 0; i < count; i++) {
@@ -4507,9 +4699,13 @@ export function getWebviewContent(
                     const maxHeight = Math.max(newImg.naturalHeight || 0, oldImg.naturalHeight || 0, 100);
                     const maxWidth = Math.max(newImg.naturalWidth || 0, oldImg.naturalWidth || 0, 1);
                     
-                    // Constrain by wrapper width
-                    const displayWidth = wrapper.clientWidth - 40;
-                    const targetHeight = Math.min(maxHeight, (maxHeight / maxWidth) * displayWidth);
+                    // Constrain by wrapper width (guard against hidden/narrow containers where clientWidth <= 40)
+                    const rawWidth = wrapper.clientWidth - 40;
+                    const displayWidth = rawWidth > 0 ? rawWidth : maxWidth;
+                    const targetHeight = Math.max(
+                        Math.min(maxHeight, (maxHeight / maxWidth) * displayWidth),
+                        100,
+                    );
                     
                     wrapper.style.height = (targetHeight + 40) + 'px';
                 }
@@ -4783,9 +4979,40 @@ export function getWebviewContent(
 
         const mermaidStyleNonce = '${nonce}';
 
-        const createMermaidConfig = () => {
-          const isDarkMode = typeof window.matchMedia === 'function' &&
+        const isDarkTheme = () => {
+          const cls = document.body && document.body.classList;
+          if (cls) {
+            if (cls.contains('vscode-light') || cls.contains('vscode-high-contrast-light')) {
+              return false;
+            }
+            if (cls.contains('vscode-dark') || cls.contains('vscode-high-contrast')) {
+              return true;
+            }
+          }
+          return typeof window.matchMedia === 'function' &&
             window.matchMedia('(prefers-color-scheme: dark)').matches;
+        };
+
+        const syncThemeStylesheets = () => {
+          const cls = document.body && document.body.classList;
+          const hasVscodeTheme = cls && (
+            cls.contains('vscode-dark') ||
+            cls.contains('vscode-light') ||
+            cls.contains('vscode-high-contrast') ||
+            cls.contains('vscode-high-contrast-light')
+          );
+          if (!hasVscodeTheme) return;
+          const dark = isDarkTheme();
+          const lightLink = document.getElementById('hljs-light-theme');
+          const darkLink = document.getElementById('hljs-dark-theme');
+          if (lightLink) lightLink.media = dark ? 'not all' : 'all';
+          if (darkLink) darkLink.media = dark ? 'all' : 'not all';
+        };
+
+        syncThemeStylesheets();
+
+        const createMermaidConfig = () => {
+          const isDarkMode = isDarkTheme();
           const editorBackground = toMermaidHexColor(
             getCssVar('--vscode-editor-background', isDarkMode ? '#1e1e1e' : '#ffffff'),
             isDarkMode ? '#1e1e1e' : '#ffffff',
@@ -4989,8 +5216,28 @@ export function getWebviewContent(
           await Promise.allSettled(renderJobs);
         };
 
+        // Initialize MDX tabs BEFORE Mermaid rendering so default active tabs are visible
+        // when Mermaid computes SVG dimensions.
+        initMdxTabs();
         initializeMermaid();
         void renderMermaidDiagrams();
+
+        if (typeof MutationObserver !== 'undefined' && document.body) {
+          let lastDarkTheme = isDarkTheme();
+          const themeObserver = new MutationObserver(() => {
+            syncThemeStylesheets();
+            const currentDarkTheme = isDarkTheme();
+            if (currentDarkTheme !== lastDarkTheme) {
+              lastDarkTheme = currentDarkTheme;
+              initializeMermaid();
+              void renderMermaidDiagrams().finally(() => scheduleAsyncLayoutRefresh());
+            }
+          });
+          themeObserver.observe(document.body, {
+            attributes: true,
+            attributeFilter: ['class'],
+          });
+        }
 
         // Global resize listener to refresh image layouts
         window.addEventListener('resize', () => {

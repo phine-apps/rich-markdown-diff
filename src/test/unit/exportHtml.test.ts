@@ -321,5 +321,39 @@ describe("Export HTML Module", () => {
         fs.rmSync(tmpBase, { recursive: true, force: true });
       }
     });
+
+    it("should only rewrite Highlight.js / Mermaid / CSP assets inside <head> and leave <body> links untouched (#31)", async () => {
+      const mockHtml = `<!DOCTYPE html>
+<html>
+<head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none';">
+  <link rel="stylesheet" href="vscode-resource://file/path/to/github.min.css">
+</head>
+<body>
+  <p>See <a href="https://example.com/custom/github.min.css">light css</a> and <a href="https://example.com/custom/github-dark.min.css">dark css</a>.</p>
+  <p>Also <code data-src="https://example.com/custom/mermaid.min.js">mermaid.min.js</code></p>
+</body>
+</html>`;
+
+      const result = await prepareExportHtml(mockHtml);
+      assert.ok(
+        result.includes(
+          '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github.min.css">',
+        ),
+        "Head stylesheet link should be rewritten to CDN",
+      );
+      assert.ok(
+        result.includes('href="https://example.com/custom/github.min.css"'),
+        "Body link to github.min.css must remain untouched",
+      );
+      assert.ok(
+        result.includes('href="https://example.com/custom/github-dark.min.css"'),
+        "Body link to github-dark.min.css must remain untouched even when head has no dark link",
+      );
+      assert.ok(
+        result.includes('data-src="https://example.com/custom/mermaid.min.js"'),
+        "Body reference to mermaid.min.js must remain untouched",
+      );
+    });
   });
 });
