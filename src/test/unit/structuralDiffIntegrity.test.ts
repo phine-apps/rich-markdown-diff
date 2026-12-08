@@ -2,6 +2,8 @@ import * as assert from "assert";
 import { MarkdownDiffProvider } from "../../markdownDiff";
 import { areHtmlTagsBalanced } from "../../markdown/domUtils";
 import {
+  areDiffTagsBalanced,
+  balanceDiffTags,
   checkIfAllContentIsWrapped,
   chunkedExecute,
   cleanupUnbalancedDiffTags,
@@ -13,6 +15,7 @@ import {
   markGhostListItems,
   normalizeListContainerChanges,
   refineBlockDiffs,
+  repairHtmldiffSupBug,
   replaceBalancedTags,
   replaceComplexBlocksWithTokens,
   splitConsolidatedDiffs,
@@ -695,6 +698,84 @@ describe("Structural Diff HTML Integrity", () => {
         attrFixed.includes('<span title="a>b">Keep '),
         `Attribute title="a>b" must remain intact: ${attrFixed}`,
       );
+    });
+
+    it("does not wrap <li> in <ins>/<del> during fixInvalidNesting after markGhostListItems (#10)", () => {
+      const listHtml =
+        "<ul><li>Keep</li><li><ins>Added item</ins></li><li><del>Removed item</del></li></ul>";
+      const marked = markGhostListItems(listHtml);
+      const fixed = fixInvalidNesting(marked);
+
+      assert.strictEqual(
+        /<(ins|del)\b[^>]*>\s*<li\b/i.test(fixed),
+        false,
+        `fixInvalidNesting must never produce <ul><ins><li> or <ul><del><li>: ${fixed}`,
+      );
+      assert.ok(
+        fixed.includes('data-all-inserted="true"') && fixed.includes('data-all-deleted="true"'),
+        `Ghost list markers must be preserved: ${fixed}`,
+      );
+      assert.ok(areHtmlTagsBalanced(fixed) && areDiffTagsBalanced(fixed));
+
+      // Cross-<li> diff spans must still be balanced without wrapping <li> externally
+      const crossLi = "<ul><li><ins>Item 1</li><li>Item 2</ins></li></ul>";
+      const crossFixed = fixInvalidNesting(crossLi);
+      assert.strictEqual(/<(ins|del)\b[^>]*>\s*<li\b/i.test(crossFixed), false);
+      assert.ok(areHtmlTagsBalanced(crossFixed) && areDiffTagsBalanced(crossFixed));
+    });
+
+    it("repairs <sup><ins class='mod'>new</sup>, nested <ins>, and ignores <support> in repairHtmldiffSupBug (#11)", () => {
+      const noDelInput = '<sup><ins class="mod">new</sup>';
+      const noDelFixed = repairHtmldiffSupBug(noDelInput);
+      assert.strictEqual(noDelFixed, '<sup><ins class="mod">new</ins></sup>');
+      assert.ok(areHtmlTagsBalanced(noDelFixed) && areDiffTagsBalanced(noDelFixed));
+
+      const nestedInsInput = '<sup><ins class="mod"><ins>a</ins>new</sup>';
+      const nestedInsFixed = repairHtmldiffSupBug(nestedInsInput);
+      assert.ok(
+        nestedInsFixed.includes('<ins class="mod">'),
+        `Outer <ins class="mod"> must not be dropped when nested <ins> exists: ${nestedInsFixed}`,
+      );
+      assert.ok(areHtmlTagsBalanced(nestedInsFixed) && areDiffTagsBalanced(nestedInsFixed));
+
+      const supportTagInput = '<support><ins class="mod">new</sup></support>';
+      const supportFixed = repairHtmldiffSupBug(supportTagInput);
+      assert.ok(
+        !supportFixed.includes("</sup>"),
+        `Orphan </sup> after <support> must not be treated as closing <support>: ${supportFixed}`,
+      );
+      assert.ok(areDiffTagsBalanced(supportFixed));
+    });
+
+    it("handles self-closing diff tags, comments, attributes, and spaced close tags in balanceDiffTags/areDiffTagsBalanced (#11)", () => {
+      const selfClosing = "<del />hello<ins />";
+      assert.strictEqual(balanceDiffTags(selfClosing), selfClosing);
+      assert.strictEqual(areDiffTagsBalanced(selfClosing), true);
+
+      const commentAndAttrs = '<!-- <ins> --><span title="</del>">ok</span><ins >hi</ins >';
+      assert.strictEqual(balanceDiffTags(commentAndAttrs), commentAndAttrs);
+      assert.strictEqual(areDiffTagsBalanced(commentAndAttrs), true);
+    });
+
+    it("does not produce crossed <pre>/<ins> tags when diff tags span across <pre> boundaries in cleanupUnbalancedDiffTags (#11)", () => {
+      const crossedPre = "<pre>a <ins>b</pre> c</ins>";
+      const cleaned = cleanupUnbalancedDiffTags(crossedPre);
+      assert.ok(
+        areHtmlTagsBalanced(cleaned),
+        `cleanupUnbalancedDiffTags must not produce crossed <pre>/<ins> tags: ${cleaned}`,
+      );
+      assert.ok(
+        areDiffTagsBalanced(cleaned),
+        `cleanupUnbalancedDiffTags must leave diff tags balanced: ${cleaned}`,
+      );
+      assert.ok(
+        cleaned.includes("<ins>b</ins>") && cleaned.includes("c"),
+        `Content inside and after <pre> must stay preserved: ${cleaned}`,
+      );
+
+      // Normal whitespace diff inside <pre> must still be protected
+      const preWhitespace = "<pre>a <ins>   </ins> b</pre>";
+      assert.strictEqual(cleanupUnbalancedDiffTags(preWhitespace), preWhitespace);
     });
   });
 });

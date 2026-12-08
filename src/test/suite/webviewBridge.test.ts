@@ -139,34 +139,67 @@ describe("Webview Bridge Integration Tests", () => {
         );
 
         assert.ok(listener, "onDidReceiveMessage listener should be registered");
+        const doc = await vscode.workspace.openTextDocument(tmpFile);
+        const expectedVersion = doc.version;
+
+        // Malformed / null / primitive messages must be ignored without throwing
+        await listener!(null);
+        await listener!(undefined);
+        await listener!("bad-message");
+        await listener!(123);
 
         await listener!({ command: "requestBlockSource", lineStart: 0, lineEnd: 2 });
         assert.deepStrictEqual(postedMessages, [
-            { command: "receiveBlockSource", content: "Line 1\nLine 2" },
+            { command: "receiveBlockSource", content: "Line 1\nLine 2", documentVersion: expectedVersion },
         ]);
 
         postedMessages.length = 0;
         await listener!({ command: "requestBlockSource", requestId: 42, lineStart: 0, lineEnd: 1 });
         assert.deepStrictEqual(postedMessages, [
-            { command: "receiveBlockSource", content: "Line 1", requestId: 42 },
+            { command: "receiveBlockSource", content: "Line 1", documentVersion: expectedVersion, requestId: 42 },
         ]);
+
+        // Stale documentVersion must be rejected without modifying the document
+        postedMessages.length = 0;
+        await listener!({
+            command: "applyEdit",
+            lineStart: 1,
+            lineEnd: 2,
+            newContent: "Should Not Apply",
+            documentVersion: expectedVersion + 999,
+        });
+        assert.deepStrictEqual(postedMessages, [{ command: "quickEditDisabled" }]);
+        assert.strictEqual(doc.lineAt(1).text, "Line 2");
 
         await listener!({
             command: "applyEdit",
             lineStart: 1,
             lineEnd: 2,
             newContent: "Edited Line 2",
+            documentVersion: expectedVersion,
         });
 
         const updatedDoc = await vscode.workspace.openTextDocument(tmpFile);
         assert.strictEqual(updatedDoc.lineAt(1).text, "Edited Line 2");
 
-        // Revert changes
+        // Deleting a block with newContent: "" must not leave an extra blank line behind
         await listener!({
             command: "applyEdit",
             lineStart: 1,
             lineEnd: 2,
-            newContent: "Line 2",
+            newContent: "",
+            documentVersion: updatedDoc.version,
+        });
+        const afterDeleteDoc = await vscode.workspace.openTextDocument(tmpFile);
+        assert.strictEqual(afterDeleteDoc.getText(), "Line 1\nLine 3");
+
+        // Revert changes
+        await listener!({
+            command: "applyEdit",
+            lineStart: 0,
+            lineEnd: 2,
+            newContent: initialContent,
+            documentVersion: afterDeleteDoc.version,
         });
         disposable.dispose();
     });

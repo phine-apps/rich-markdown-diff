@@ -30,5 +30,6 @@
   "Show Details": "詳細を見る",
   "Later": "後で",
   "Quick Edit is only available for editable files.": "クイック編集は編集可能なファイルでのみ利用できます。",
-  "Quick Edit target lines are out of range. Please try again after the diff refreshes.": "クイック編集の対象行が範囲外です。差分の更新後にもう一度お試しください。"
+  "Quick Edit target lines are out of range. Please try again after the diff refreshes.": "クイック編集の対象行が範囲外です。差分の更新後にもう一度お試しください。",
+  "The document has changed since Quick Edit opened. Please try again after the diff refreshes.": "クイック編集を開いた後にドキュメントが変更されました。差分の更新後にもう一度お試しください。"
 }
