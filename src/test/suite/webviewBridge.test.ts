@@ -254,5 +254,225 @@ describe("Webview Bridge Integration Tests", () => {
         assert.strictEqual(doc.lineAt(0).text, "Line 1", "File must not be overwritten when disableQuickEdit is true");
         disposable.dispose();
     });
+
+    it("should reject Quick Edit on read-only git: URI and out-of-range applyEdit lines", async () => {
+        const { attachDiffWebviewMessageHandler } = require("../../extension");
+
+        let listener: ((msg: unknown) => Promise<void>) | undefined;
+        const postedMessages: unknown[] = [];
+        const mockPanel = {
+            webview: {
+                onDidReceiveMessage: (cb: (msg: unknown) => Promise<void>) => {
+                    listener = cb;
+                    return { dispose: () => {} };
+                },
+                postMessage: async (msg: unknown) => {
+                    postedMessages.push(msg);
+                    return true;
+                },
+            },
+        } as unknown as vscode.WebviewPanel;
+
+        const gitStagedUri = tmpFile.with({
+            scheme: "git",
+            query: JSON.stringify({ path: tmpFile.fsPath, ref: "" }),
+        });
+
+        const gitDisposable = attachDiffWebviewMessageHandler(
+            mockPanel,
+            () => ({
+                modifiedUri: gitStagedUri,
+                leftLabel: "HEAD",
+                rightLabel: "Staged",
+                watchUris: [],
+                modifiedImageBaseUri: tmpFile,
+                fallbackSourceUri: tmpFile,
+            }),
+        );
+
+        await listener!({ command: "requestBlockSource", lineStart: 0, lineEnd: 1 });
+        assert.deepStrictEqual(postedMessages, [{ command: "quickEditDisabled" }]);
+
+        postedMessages.length = 0;
+        await listener!({
+            command: "applyEdit",
+            lineStart: 0,
+            lineEnd: 1,
+            newContent: "SHOULD NOT APPLY",
+        });
+        assert.deepStrictEqual(postedMessages, [{ command: "quickEditDisabled" }]);
+        gitDisposable.dispose();
+
+        // Out-of-range start line on editable file must be rejected and clear Saving... status
+        postedMessages.length = 0;
+        const fileDisposable = attachDiffWebviewMessageHandler(
+            mockPanel,
+            () => ({
+                modifiedUri: tmpFile,
+                leftLabel: "HEAD",
+                rightLabel: "Working Tree",
+                watchUris: [],
+                modifiedImageBaseUri: tmpFile,
+                fallbackSourceUri: tmpFile,
+            }),
+        );
+
+        await listener!({
+            command: "applyEdit",
+            lineStart: 999,
+            lineEnd: 1000,
+            newContent: "OUT OF RANGE",
+        });
+        assert.deepStrictEqual(postedMessages, [{ command: "quickEditDisabled" }]);
+        const doc = await vscode.workspace.openTextDocument(tmpFile);
+        assert.strictEqual(doc.getText(), initialContent, "Out-of-range applyEdit must not modify document");
+        fileDisposable.dispose();
+    });
+
+    it("should reject symlinks pointing outside root in isPathInsideRoot", () => {
+        const { isPathInsideRoot } = require("../../extension");
+        const baseDir = path.dirname(tmpFile.fsPath);
+        const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "rich-md-diff-outside-"));
+        const outsideTarget = path.join(outsideDir, "secret.md");
+        fs.writeFileSync(outsideTarget, "secret");
+
+        const symlinkPath = path.join(baseDir, "escape-link.md");
+        const danglingLinkPath = path.join(baseDir, "dangling-link.md");
+        try {
+            fs.symlinkSync(outsideTarget, symlinkPath);
+            fs.symlinkSync(path.join(outsideDir, "missing.md"), danglingLinkPath);
+
+            assert.strictEqual(
+                isPathInsideRoot(vscode.Uri.file(symlinkPath), tmpFile),
+                false,
+                "Symlink pointing outside root must be rejected",
+            );
+            assert.strictEqual(
+                isPathInsideRoot(vscode.Uri.file(danglingLinkPath), tmpFile),
+                false,
+                "Dangling symlink must be rejected",
+            );
+        } finally {
+            if (fs.existsSync(symlinkPath)) {
+                fs.unlinkSync(symlinkPath);
+            }
+            try {
+                fs.unlinkSync(danglingLinkPath);
+            } catch {
+                // ignore
+            }
+            fs.rmSync(outsideDir, { recursive: true, force: true });
+        }
+    });
+
+    it("should dispose onDidReceiveMessage and ignore null/stale messages in ConflictEditorProvider", async () => {
+        const { ConflictEditorProvider } = require("../../conflictEditorProvider");
+        const { parseConflictBlocks } = require("../../markdown/conflictParser");
+
+        const conflictContent = [
+            "<<<<<<< HEAD",
+            "First mine",
+            "=======",
+            "First theirs",
+            ">>>>>>> branch",
+            "Middle",
+            "<<<<<<< HEAD",
+            "Second mine",
+            "=======",
+            "Second theirs",
+            ">>>>>>> branch",
+        ].join("\n");
+        const conflictPath = path.join(path.dirname(tmpFile.fsPath), "conflict_test.md");
+        fs.writeFileSync(conflictPath, conflictContent);
+        const conflictUri = vscode.Uri.file(conflictPath);
+
+        try {
+            const doc = await vscode.workspace.openTextDocument(conflictUri);
+            const provider = new ConflictEditorProvider({
+                extensionUri: vscode.Uri.file(path.dirname(tmpFile.fsPath)),
+            } as vscode.ExtensionContext);
+
+            let messageListener: ((msg: unknown) => Promise<void>) | undefined;
+            let disposeListener: (() => void) | undefined;
+            let messageListenerDisposed = false;
+            const postedMessages: unknown[] = [];
+
+            const mockPanel = {
+                webview: {
+                    options: {},
+                    html: "",
+                    cspSource: "https://test.vscode-cdn.net",
+                    onDidReceiveMessage: (cb: (msg: unknown) => Promise<void>) => {
+                        messageListener = cb;
+                        return {
+                            dispose: () => {
+                                messageListenerDisposed = true;
+                            },
+                        };
+                    },
+                    postMessage: async (msg: unknown) => {
+                        postedMessages.push(msg);
+                        return true;
+                    },
+                },
+                onDidDispose: (cb: () => void) => {
+                    disposeListener = cb;
+                    return { dispose: () => {} };
+                },
+            } as unknown as vscode.WebviewPanel;
+
+            await provider.resolveCustomTextEditor(
+                doc,
+                mockPanel,
+                new vscode.CancellationTokenSource().token,
+            );
+
+            assert.ok(
+                mockPanel.webview.html.includes("img-src https://test.vscode-cdn.net https: data:;"),
+                "Conflict editor CSP must include img-src with cspSource",
+            );
+            assert.ok(messageListener, "Message listener should be attached");
+
+            // Null / malformed messages must not throw
+            await messageListener!(null);
+            await messageListener!(undefined);
+            await messageListener!("invalid");
+
+            // Trigger ready to get initial documentVersion
+            await messageListener!({ command: "ready" });
+            const updateMsg = postedMessages.find(
+                (m) => (m as { command?: string }).command === "update",
+            ) as { documentVersion?: number } | undefined;
+            assert.ok(updateMsg, "Should post update after ready");
+
+            // Stale documentVersion must be ignored
+            const initialBlocks = parseConflictBlocks(doc.getText());
+            const firstConflict = initialBlocks.find((b: { type: string }) => b.type === "conflict");
+            await messageListener!({
+                command: "resolveConflict",
+                blockId: firstConflict.id,
+                choice: "mine",
+                documentVersion: (updateMsg!.documentVersion ?? 0) + 999,
+            });
+            assert.strictEqual(
+                doc.getText(),
+                conflictContent,
+                "Stale documentVersion must not apply edit",
+            );
+
+            // Disposing panel must dispose the onDidReceiveMessage subscription
+            assert.strictEqual(messageListenerDisposed, false);
+            disposeListener!();
+            assert.strictEqual(
+                messageListenerDisposed,
+                true,
+                "onDidReceiveMessage subscription must be disposed on panel dispose",
+            );
+        } finally {
+            if (fs.existsSync(conflictPath)) {
+                fs.unlinkSync(conflictPath);
+            }
+        }
+    });
 });
 

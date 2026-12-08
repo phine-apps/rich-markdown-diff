@@ -41,28 +41,45 @@ export function diffTables(
   const oldTable = parseTable(oldTableHtml);
   const newTable = parseTable(newTableHtml);
 
-  // 1. Align Columns by header name or index (fallback to row cells count for headerless tables)
-  let oldHeaders = oldTable.headers;
-  let newHeaders = newTable.headers;
-  if (oldHeaders.length === 0 && newHeaders.length === 0) {
-    const maxOldCols = oldTable.rows.reduce(
-      (m: number, r: { cells: unknown[] }) => Math.max(m, r.cells.length),
-      0,
+  // 1. Align Columns by header name when both tables have headers, or by column index
+  // when either table is headerless (preventing body cell loss on one-sided <thead> changes).
+  const getMaxCols = (table: ReturnType<typeof parseTable>) =>
+    Math.max(
+      table.headers.length,
+      table.rows.reduce(
+        (m: number, r: { cells: unknown[] }) => Math.max(m, r.cells.length),
+        0,
+      ),
+      table.footerRows.reduce(
+        (m: number, r: { cells: unknown[] }) => Math.max(m, r.cells.length),
+        0,
+      ),
     );
-    const maxNewCols = newTable.rows.reduce(
-      (m: number, r: { cells: unknown[] }) => Math.max(m, r.cells.length),
-      0,
+
+  const maxOldCols = getMaxCols(oldTable);
+  const maxNewCols = getMaxCols(newTable);
+
+  let colMapping: { oldIdx: number | null; newIdx: number | null }[];
+  if (oldTable.headers.length === 0 || newTable.headers.length === 0) {
+    const totalCols = Math.max(maxOldCols, maxNewCols);
+    colMapping = Array.from({ length: totalCols }, (_, idx) => ({
+      oldIdx: idx < maxOldCols ? idx : null,
+      newIdx: idx < maxNewCols ? idx : null,
+    }));
+  } else {
+    colMapping = alignColumns(oldTable.headers, newTable.headers);
+    const maxHeaderCols = Math.max(
+      oldTable.headers.length,
+      newTable.headers.length,
     );
-    oldHeaders = Array.from({ length: maxOldCols }, () => ({
-      html: "",
-      attrs: "",
-    }));
-    newHeaders = Array.from({ length: maxNewCols }, () => ({
-      html: "",
-      attrs: "",
-    }));
+    const extraCols = Math.max(maxOldCols, maxNewCols);
+    for (let idx = maxHeaderCols; idx < extraCols; idx++) {
+      colMapping.push({
+        oldIdx: idx < maxOldCols ? idx : null,
+        newIdx: idx < maxNewCols ? idx : null,
+      });
+    }
   }
-  const colMapping = alignColumns(oldHeaders, newHeaders);
 
   // 2. Align Rows by content similarity or index
   const rowMapping = alignRows(oldTable.rows, newTable.rows);
@@ -114,156 +131,253 @@ export function parseTable(html: string) {
       cells: { html: string; attrs: string; tag: string }[];
       attrs: string;
     }[] = [];
-    const trRegex = /<tr(?=[\s/>])/gi;
-    trRegex.lastIndex = 0;
-    let trStartMatch;
-    while ((trStartMatch = trRegex.exec(sectionHtml)) !== null) {
-      const absoluteTrStart = trStartMatch.index;
-      const trOpenEnd = findOpeningTagEnd(sectionHtml, absoluteTrStart + 3);
-      if (trOpenEnd === -1) {
-        trRegex.lastIndex = absoluteTrStart + 3;
+    let scanPos = 0;
+    const sectionLen = sectionHtml.length;
+
+    while (scanPos < sectionLen) {
+      if (sectionHtml[scanPos] !== "<") {
+        scanPos++;
         continue;
       }
-      const trEnd = findClosing(sectionHtml, absoluteTrStart, "tr");
-      if (trEnd === -1) {
-        trRegex.lastIndex = trOpenEnd + 1;
+      if (sectionHtml.startsWith("<!--", scanPos)) {
+        const commentEnd = sectionHtml.indexOf("-->", scanPos + 4);
+        if (commentEnd === -1) {
+          break;
+        }
+        scanPos = commentEnd + 3;
         continue;
       }
-
-      const trParts = extractBalancedInner(
-        sectionHtml,
-        absoluteTrStart,
-        trOpenEnd,
-        trEnd,
-        2,
-      );
-      if (!trParts) {
-        trRegex.lastIndex = trEnd;
-        continue;
-      }
-
-      const trAttrs = trParts.attrs;
-      const trInner = trParts.inner;
-      const cells: { html: string; attrs: string; tag: string }[] = [];
-
-      // Scan only inside <tr>'s inner HTML, skipping comments and other tags' attributes
-      // so quoted strings like <tr title="<td>"> or <span title="<th>"> are never mistaken for cells.
-      let pos = 0;
-      const trLen = trInner.length;
-      while (pos < trLen) {
-        if (trInner[pos] !== "<") {
-          pos++;
+      // Skip any nested <table> encountered inside a section
+      if (
+        scanPos + 6 <= sectionLen &&
+        sectionHtml.slice(scanPos, scanPos + 6).toLowerCase() === "<table" &&
+        (!sectionHtml[scanPos + 6] || /[\s/>]/.test(sectionHtml[scanPos + 6]))
+      ) {
+        const nestedTableEnd = findClosing(sectionHtml, scanPos, "table");
+        if (nestedTableEnd !== -1) {
+          scanPos = nestedTableEnd;
           continue;
         }
-        if (trInner.startsWith("<!--", pos)) {
-          const commentEnd = trInner.indexOf("-->", pos + 4);
-          if (commentEnd === -1) {
-            break;
-          }
-          pos = commentEnd + 3;
+      }
+
+      if (
+        scanPos + 3 <= sectionLen &&
+        sectionHtml.slice(scanPos, scanPos + 3).toLowerCase() === "<tr" &&
+        (!sectionHtml[scanPos + 3] || /[\s/>]/.test(sectionHtml[scanPos + 3]))
+      ) {
+        const absoluteTrStart = scanPos;
+        const trOpenEnd = findOpeningTagEnd(sectionHtml, absoluteTrStart + 3);
+        if (trOpenEnd === -1) {
+          scanPos = absoluteTrStart + 3;
           continue;
         }
-        const cellMatch = /^<(td|th)(?=[\s/>])/i.exec(
-          trInner.slice(pos, pos + 4),
+        const trEnd = findClosing(sectionHtml, absoluteTrStart, "tr");
+        if (trEnd === -1) {
+          scanPos = trOpenEnd + 1;
+          continue;
+        }
+
+        const trParts = extractBalancedInner(
+          sectionHtml,
+          absoluteTrStart,
+          trOpenEnd,
+          trEnd,
+          2,
         );
-        if (cellMatch) {
-          const tag = cellMatch[1].toLowerCase();
-          const cellEnd = findClosing(trInner, pos, tag);
-          if (cellEnd !== -1) {
-            const cellFull = trInner.substring(pos, cellEnd);
-            const info = getInner(cellFull, tag);
-            if (info) {
-              cells.push({ html: info.content, attrs: info.attrs, tag });
-            }
-            pos = cellEnd;
+        if (!trParts) {
+          scanPos = trEnd;
+          continue;
+        }
+
+        const trAttrs = trParts.attrs;
+        const trInner = trParts.inner;
+        const cells: { html: string; attrs: string; tag: string }[] = [];
+
+        // Scan only inside <tr>'s inner HTML, skipping comments and other tags' attributes
+        // so quoted strings like <tr title="<td>"> or <span title="<th>"> are never mistaken for cells.
+        let pos = 0;
+        const trLen = trInner.length;
+        while (pos < trLen) {
+          if (trInner[pos] !== "<") {
+            pos++;
             continue;
           }
-        }
-        if (pos + 1 < trLen && /[a-zA-Z!/]/.test(trInner[pos + 1])) {
-          const otherTagEnd = findOpeningTagEnd(trInner, pos + 1);
-          if (otherTagEnd === -1) {
-            break;
+          if (trInner.startsWith("<!--", pos)) {
+            const commentEnd = trInner.indexOf("-->", pos + 4);
+            if (commentEnd === -1) {
+              break;
+            }
+            pos = commentEnd + 3;
+            continue;
           }
-          pos = otherTagEnd + 1;
-          continue;
+          const cellMatch = /^<(td|th)(?=[\s/>])/i.exec(
+            trInner.slice(pos, pos + 4),
+          );
+          if (cellMatch) {
+            const tag = cellMatch[1].toLowerCase();
+            const cellEnd = findClosing(trInner, pos, tag);
+            if (cellEnd !== -1) {
+              const cellFull = trInner.substring(pos, cellEnd);
+              const info = getInner(cellFull, tag);
+              if (info) {
+                cells.push({ html: info.content, attrs: info.attrs, tag });
+              }
+              pos = cellEnd;
+              continue;
+            }
+          }
+          if (pos + 1 < trLen && /[a-zA-Z!/]/.test(trInner[pos + 1])) {
+            const otherTagEnd = findOpeningTagEnd(trInner, pos + 1);
+            if (otherTagEnd === -1) {
+              break;
+            }
+            pos = otherTagEnd + 1;
+            continue;
+          }
+          pos++;
         }
-        pos++;
+
+        extracted.push({ cells, attrs: trAttrs });
+        scanPos = trEnd;
+        continue;
       }
 
-      extracted.push({ cells, attrs: trAttrs });
-      trRegex.lastIndex = trEnd;
+      if (scanPos + 1 < sectionLen && /[a-zA-Z!/]/.test(sectionHtml[scanPos + 1])) {
+        const otherTagEnd = findOpeningTagEnd(sectionHtml, scanPos + 1);
+        if (otherTagEnd === -1) {
+          break;
+        }
+        scanPos = otherTagEnd + 1;
+        continue;
+      }
+      scanPos++;
     }
     return extracted;
   };
 
-  // Extract thead (supports both <th> and <td> cells)
-  const theadStart = html.search(/<thead/i);
-  if (theadStart !== -1) {
-    const theadEnd = findClosing(html, theadStart, "thead");
-    if (theadEnd !== -1) {
-      const theadFull = html.substring(theadStart, theadEnd);
-      const theadRows = extractRows(theadFull);
-      for (const row of theadRows) {
-        for (const cell of row.cells) {
-          headers.push({ html: cell.html, attrs: cell.attrs, tag: cell.tag });
+  // Locate the outer <table> element (skipping leading comments) so nested tables
+  // inside cells are never confused with the outer table's sections.
+  let tableAttrs = "";
+  let tableInner = html;
+  let findPos = 0;
+  while (findPos < html.length) {
+    if (html[findPos] !== "<") {
+      findPos++;
+      continue;
+    }
+    if (html.startsWith("<!--", findPos)) {
+      const commentEnd = html.indexOf("-->", findPos + 4);
+      if (commentEnd === -1) {
+        break;
+      }
+      findPos = commentEnd + 3;
+      continue;
+    }
+    if (
+      findPos + 6 <= html.length &&
+      html.slice(findPos, findPos + 6).toLowerCase() === "<table" &&
+      (!html[findPos + 6] || /[\s/>]/.test(html[findPos + 6]))
+    ) {
+      const tableOpenEnd = findOpeningTagEnd(html, findPos + 6);
+      if (tableOpenEnd !== -1) {
+        tableAttrs = html.slice(findPos + 6, tableOpenEnd);
+        const tableEnd = findClosing(html, findPos, "table");
+        if (tableEnd !== -1) {
+          const tableParts = extractBalancedInner(
+            html,
+            findPos,
+            tableOpenEnd,
+            tableEnd,
+            5,
+          );
+          if (tableParts) {
+            tableInner = tableParts.inner;
+          } else {
+            tableInner = "";
+          }
+        } else {
+          tableInner = html.slice(tableOpenEnd + 1);
         }
       }
+      break;
     }
+    if (findPos + 1 < html.length && /[a-zA-Z!/]/.test(html[findPos + 1])) {
+      const tagEnd = findOpeningTagEnd(html, findPos + 1);
+      if (tagEnd === -1) {
+        break;
+      }
+      findPos = tagEnd + 1;
+      continue;
+    }
+    findPos++;
   }
 
-  // Extract tbody (support multiple tbodies)
-  const tbodySearchRegex = /<tbody/gi;
-  tbodySearchRegex.lastIndex = 0;
-  let tbodySearchMatch;
-  while ((tbodySearchMatch = tbodySearchRegex.exec(html)) !== null) {
-    const absoluteTbodyStart = tbodySearchMatch.index;
-    const tbodyEnd = findClosing(html, absoluteTbodyStart, "tbody");
-    if (tbodyEnd === -1) {
-      tbodySearchRegex.lastIndex = absoluteTbodyStart + 6;
+  // Single-pass top-level scan inside the outer <table>:
+  // extracts direct <thead>, <tbody>, <tfoot>, and bare <tr> children while skipping
+  // nested <table> elements and HTML comments.
+  let hasThead = false;
+  let pos = 0;
+  const innerLen = tableInner.length;
+  while (pos < innerLen) {
+    if (tableInner[pos] !== "<") {
+      pos++;
+      continue;
+    }
+    if (tableInner.startsWith("<!--", pos)) {
+      const commentEnd = tableInner.indexOf("-->", pos + 4);
+      if (commentEnd === -1) {
+        break;
+      }
+      pos = commentEnd + 3;
       continue;
     }
 
-    const tbodyFull = html.substring(absoluteTbodyStart, tbodyEnd);
-    rows.push(...extractRows(tbodyFull));
-    tbodySearchRegex.lastIndex = tbodyEnd;
-  }
-
-  // Extract tfoot (support tfoot sections)
-  const tfootSearchRegex = /<tfoot/gi;
-  tfootSearchRegex.lastIndex = 0;
-  let tfootSearchMatch;
-  while ((tfootSearchMatch = tfootSearchRegex.exec(html)) !== null) {
-    const absoluteTfootStart = tfootSearchMatch.index;
-    const tfootEnd = findClosing(html, absoluteTfootStart, "tfoot");
-    if (tfootEnd === -1) {
-      tfootSearchRegex.lastIndex = absoluteTfootStart + 6;
-      continue;
-    }
-
-    const tfootFull = html.substring(absoluteTfootStart, tfootEnd);
-    footerRows.push(...extractRows(tfootFull));
-    tfootSearchRegex.lastIndex = tfootEnd;
-  }
-
-  // Fallback: If no tbody/thead/tfoot found, try to extract tr directly from table
-  if (rows.length === 0 && headers.length === 0 && footerRows.length === 0) {
-    rows.push(...extractRows(html));
-  }
-
-  let tableAttrs = "";
-  const tableOpenMatch = html.match(/<table(?=[\s/>])/i);
-  if (tableOpenMatch && tableOpenMatch.index !== undefined) {
-    const tableOpenEnd = findOpeningTagEnd(
-      html,
-      tableOpenMatch.index + "<table".length,
+    const tagMatch = /^<(table|thead|tbody|tfoot|tr)(?=[\s/>])/i.exec(
+      tableInner.slice(pos, pos + 7),
     );
-    if (tableOpenEnd !== -1) {
-      tableAttrs = html.slice(
-        tableOpenMatch.index + "<table".length,
-        tableOpenEnd,
-      );
+    if (tagMatch) {
+      const tagName = tagMatch[1].toLowerCase();
+      const closeEnd = findClosing(tableInner, pos, tagName);
+      if (closeEnd !== -1) {
+        if (tagName === "table") {
+          // Skip nested table completely
+          pos = closeEnd;
+          continue;
+        }
+        const chunk = tableInner.substring(pos, closeEnd);
+        if (tagName === "thead") {
+          if (!hasThead) {
+            hasThead = true;
+            const theadRows = extractRows(chunk);
+            for (const row of theadRows) {
+              for (const cell of row.cells) {
+                headers.push({ html: cell.html, attrs: cell.attrs, tag: cell.tag });
+              }
+            }
+          }
+        } else if (tagName === "tbody") {
+          rows.push(...extractRows(chunk));
+        } else if (tagName === "tfoot") {
+          footerRows.push(...extractRows(chunk));
+        } else if (tagName === "tr") {
+          rows.push(...extractRows(chunk));
+        }
+        pos = closeEnd;
+        continue;
+      }
     }
+
+    if (pos + 1 < innerLen && /[a-zA-Z!/]/.test(tableInner[pos + 1])) {
+      const tagEnd = findOpeningTagEnd(tableInner, pos + 1);
+      if (tagEnd === -1) {
+        break;
+      }
+      pos = tagEnd + 1;
+      continue;
+    }
+    pos++;
   }
+
   return { headers, rows, footerRows, tableAttrs };
 }
 

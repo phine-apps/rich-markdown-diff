@@ -28,5 +28,7 @@
   "Error reading file: {0}": "读取文件时出错: {0}",
   "Enjoying Rich Markdown Diff? Try 'Markdown Link Assistant' to manage your links effortlessly.": "觉得 Rich Markdown Diff 好用吗？试试用 'Markdown Link Assistant' 轻松管理您的链接。",
   "Show Details": "查看详情",
-  "Later": "稍后"
+  "Later": "稍后",
+  "Quick Edit is only available for editable files.": "快速编辑仅适用于可编辑文件。",
+  "Quick Edit target lines are out of range. Please try again after the diff refreshes.": "快速编辑的目标行超出范围。请在差异刷新后重试。"
 }
