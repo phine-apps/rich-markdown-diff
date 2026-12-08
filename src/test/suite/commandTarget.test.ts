@@ -148,6 +148,30 @@ describe("Command Target Parsing", () => {
     const normalized = __test__.toFileBackedUri(gitUri);
     assert.strictEqual(normalized.toString(), fileUri.toString());
   });
+
+  it("should infer index comparison hint when invoked with a direct staged git URI", () => {
+    const stagedGitUri = fileUri.with({
+      scheme: "git",
+      query: JSON.stringify({ path: fileUri.fsPath, ref: "" }),
+    });
+
+    const commandTarget = getCommandTarget(stagedGitUri);
+    assert.ok(commandTarget, "Expected a command target");
+    assert.strictEqual(commandTarget?.targetUri.toString(), fileUri.toString());
+    assert.strictEqual(commandTarget?.comparisonHint, "index");
+  });
+
+  it("should infer workingTree comparison hint when invoked with a direct working-tree git URI", () => {
+    const workingGitUri = fileUri.with({
+      scheme: "git",
+      query: JSON.stringify({ path: fileUri.fsPath, ref: "~" }),
+    });
+
+    const commandTarget = getCommandTarget(workingGitUri);
+    assert.ok(commandTarget, "Expected a command target");
+    assert.strictEqual(commandTarget?.targetUri.toString(), fileUri.toString());
+    assert.strictEqual(commandTarget?.comparisonHint, "workingTree");
+  });
 });
 
 describe("File Pair Comparison Detection", () => {

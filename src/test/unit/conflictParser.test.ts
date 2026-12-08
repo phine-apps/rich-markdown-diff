@@ -144,8 +144,11 @@ Theirs content
     const html = renderConflictBlocks(blocks);
 
     // Verify buttons have .btn-resolve and data attributes
+    assert.strictEqual(blocks[0].type, "conflict");
+    const blockId = blocks[0].type === "conflict" ? blocks[0].id : "";
+    assert.ok(blockId.startsWith("conflict-"), `Expected conflict-* ID, got: ${blockId}`);
     assert.ok(html.includes('class="btn-resolve"'), "Buttons should have btn-resolve class");
-    assert.ok(html.includes('data-block-id="conflict-1"'), "Buttons should have data-block-id attribute");
+    assert.ok(html.includes(`data-block-id="${blockId}"`), "Buttons should have data-block-id attribute");
     assert.ok(html.includes('data-choice="mine"'), "Accept Mine button should have data-choice='mine'");
     assert.ok(html.includes('data-choice="theirs"'), "Accept Theirs button should have data-choice='theirs'");
     assert.ok(html.includes('data-choice="both"'), "Accept Both button should have data-choice='both'");
@@ -295,5 +298,64 @@ Theirs line 2
     if (rescuedBlocks[0].type === "common") {
       assert.strictEqual(rescuedBlocks[0].text, unclosedText);
     }
+  });
+
+  it("should keep second conflict ID stable after resolving the first conflict", () => {
+    const text = [
+      "<<<<<<< HEAD",
+      "First mine",
+      "=======",
+      "First theirs",
+      ">>>>>>> branch",
+      "Middle",
+      "<<<<<<< HEAD",
+      "Second mine",
+      "=======",
+      "Second theirs",
+      ">>>>>>> branch",
+    ].join("\n");
+
+    const initialBlocks = parseConflictBlocks(text);
+    const conflicts = initialBlocks.filter((b) => b.type === "conflict");
+    assert.strictEqual(conflicts.length, 2);
+    const firstId = conflicts[0].id;
+    const secondId = conflicts[1].id;
+    assert.notStrictEqual(firstId, secondId);
+
+    conflicts[0].choice = "mine";
+    const afterFirstResolved = reconstructDocument(initialBlocks);
+    const remainingBlocks = parseConflictBlocks(afterFirstResolved);
+    const remainingConflicts = remainingBlocks.filter((b) => b.type === "conflict");
+
+    assert.strictEqual(remainingConflicts.length, 1);
+    assert.strictEqual(
+      remainingConflicts[0].id,
+      secondId,
+      "Remaining conflict must retain its original stable ID",
+    );
+    assert.strictEqual(
+      remainingConflicts.find((b) => b.id === firstId),
+      undefined,
+      "Stale click on resolved conflict ID must not match the remaining conflict",
+    );
+  });
+
+  it("should allow images via img-src in Conflict Resolver CSP", () => {
+    const shellDefault = getConflictResolverShellHtml("nonce-abc");
+    assert.ok(
+      shellDefault.includes("img-src https: data:;"),
+      `Expected img-src directive in CSP, got: ${shellDefault}`,
+    );
+
+    const shellWithCspSource = getConflictResolverShellHtml(
+      "nonce-abc",
+      "https://file+.vscode-resource.vscode-cdn.net",
+    );
+    assert.ok(
+      shellWithCspSource.includes(
+        "img-src https://file+.vscode-resource.vscode-cdn.net https: data:;",
+      ),
+      `Expected cspSource in img-src directive, got: ${shellWithCspSource}`,
+    );
   });
 });

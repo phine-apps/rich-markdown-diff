@@ -28,5 +28,7 @@
   "Error reading file: {0}": "Error reading file: {0}",
   "Enjoying Rich Markdown Diff? Try 'Markdown Link Assistant' to manage your links effortlessly.": "Enjoying Rich Markdown Diff? Try 'Markdown Link Assistant' to manage your links effortlessly.",
   "Show Details": "Show Details",
-  "Later": "Later"
+  "Later": "Later",
+  "Quick Edit is only available for editable files.": "Quick Edit is only available for editable files.",
+  "Quick Edit target lines are out of range. Please try again after the diff refreshes.": "Quick Edit target lines are out of range. Please try again after the diff refreshes."
 }

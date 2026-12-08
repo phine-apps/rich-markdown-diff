@@ -151,10 +151,14 @@ function resolveWithRealpathSync(targetPath: string): string | undefined {
       const stat = fs.lstatSync(current);
       if (stat.isSymbolicLink()) {
         // Resolve symlink target; if dangling, reject to prevent symlink traversal
-        const real = fs.realpathSync(current);
-        return trailingSegments.length > 0
-          ? path.join(real, ...trailingSegments.reverse())
-          : real;
+        try {
+          const real = fs.realpathSync(current);
+          return trailingSegments.length > 0
+            ? path.join(real, ...trailingSegments.reverse())
+            : real;
+        } catch {
+          return undefined;
+        }
       }
       const real = fs.realpathSync(current);
       return trailingSegments.length > 0

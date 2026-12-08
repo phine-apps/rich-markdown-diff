@@ -223,11 +223,40 @@ function inferComparisonHint(
   return "auto";
 }
 
+function isExactSameUri(a: vscode.Uri, b: vscode.Uri): boolean {
+  return (
+    a.scheme === b.scheme &&
+    a.query === b.query &&
+    normalizeFsPath(a.fsPath) === normalizeFsPath(b.fsPath)
+  );
+}
+
 export function getCommandTarget(arg: unknown): CommandTarget | undefined {
   if (arg instanceof vscode.Uri) {
+    const activePair = getActiveDiffTabUriPair();
+    if (
+      activePair &&
+      (isExactSameUri(activePair.originalUri, arg) ||
+        isExactSameUri(activePair.modifiedUri, arg))
+    ) {
+      return {
+        targetUri: toFileBackedUri(arg),
+        comparisonHint: getComparisonHintFromUris(
+          activePair.originalUri,
+          activePair.modifiedUri,
+        ),
+        originalUri: activePair.originalUri,
+        modifiedUri: activePair.modifiedUri,
+      };
+    }
+
+    const ref = getGitUriRef(arg);
+    const comparisonHint: GitComparisonHint =
+      ref === "" ? "index" : ref === "~" ? "workingTree" : "auto";
+
     return {
       targetUri: toFileBackedUri(arg),
-      comparisonHint: "auto",
+      comparisonHint,
     };
   }
 
