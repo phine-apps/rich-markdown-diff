@@ -3611,14 +3611,73 @@ export function normalizeMathBlockDiffs(html: string): string {
 }
 
 export function cleanupCheckboxArtifacts(html: string): string {
-  let result = html.replace(
-    /(<input[^>]+class="task-list-item-checkbox"[^>]*>)(\s*)(?=<del[^>]*>\s*\[)/gi,
-    '<del class="diffdel">$1</del>$2',
-  );
-  result = result.replace(
-    /(<input[^>]+class="task-list-item-checkbox"[^>]*>)(\s*)(?=<ins[^>]*>\s*\[)/gi,
-    '<ins class="diffins">$1</ins>$2',
-  );
+  const lower = html.toLowerCase();
+  let result = "";
+  let pos = 0;
+
+  while (pos < html.length) {
+    const idx = lower.indexOf("<input", pos);
+    if (idx === -1) {
+      result += html.slice(pos);
+      break;
+    }
+
+    const nextCh = html[idx + 6];
+    if (!nextCh || !/\s/.test(nextCh)) {
+      result += html.slice(pos, idx + 6);
+      pos = idx + 6;
+      continue;
+    }
+
+    const tagEnd = findOpeningTagEnd(html, idx);
+    if (tagEnd === -1) {
+      result += html.slice(pos);
+      break;
+    }
+
+    const inputTag = html.slice(idx, tagEnd + 1);
+    if (!lower.slice(idx, tagEnd + 1).includes('class="task-list-item-checkbox"')) {
+      result += html.slice(pos, tagEnd + 1);
+      pos = tagEnd + 1;
+      continue;
+    }
+
+    let wsEnd = tagEnd + 1;
+    while (wsEnd < html.length && /\s/.test(html[wsEnd])) {
+      wsEnd++;
+    }
+
+    let wrapKind: "del" | "ins" | null = null;
+    if (
+      (lower.startsWith("<del", wsEnd) || lower.startsWith("<ins", wsEnd)) &&
+      wsEnd + 4 < html.length &&
+      /[\s>]/.test(html[wsEnd + 4])
+    ) {
+      const diffTagEnd = findOpeningTagEnd(html, wsEnd);
+      if (diffTagEnd !== -1) {
+        let contentStart = diffTagEnd + 1;
+        while (contentStart < html.length && /\s/.test(html[contentStart])) {
+          contentStart++;
+        }
+        if (html[contentStart] === "[") {
+          wrapKind = lower.startsWith("<del", wsEnd) ? "del" : "ins";
+        }
+      }
+    }
+
+    result += html.slice(pos, idx);
+    if (wrapKind === "del") {
+      result += `<del class="diffdel">${inputTag}</del>${html.slice(tagEnd + 1, wsEnd)}`;
+      pos = wsEnd;
+    } else if (wrapKind === "ins") {
+      result += `<ins class="diffins">${inputTag}</ins>${html.slice(tagEnd + 1, wsEnd)}`;
+      pos = wsEnd;
+    } else {
+      result += inputTag;
+      pos = tagEnd + 1;
+    }
+  }
+
   return result;
 }
 

@@ -512,16 +512,39 @@ const ALLOWED_IMPORT_HOSTS = new Set([
  */
 function isSafeCssImportRule(rule: string): boolean {
   const decoded = decodeCssTextForInspection(rule).trim();
-  const body = decoded.replace(/^@import\s*/i, "").replace(/;\s*$/, "").trim();
-  let rawUrl: string | undefined;
+  if (
+    !decoded.toLowerCase().startsWith("@import") ||
+    decoded.length <= 7 ||
+    !/[\s"']/.test(decoded[7])
+  ) {
+    return false;
+  }
 
-  const urlFnMatch = body.match(/^url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)]+))\s*\)/i);
-  if (urlFnMatch) {
-    rawUrl = (urlFnMatch[1] ?? urlFnMatch[2] ?? urlFnMatch[3] ?? "").trim();
-  } else {
-    const strMatch = body.match(/^(?:"([^"]*)"|'([^']*)')/);
-    if (strMatch) {
-      rawUrl = (strMatch[1] ?? strMatch[2] ?? "").trim();
+  let body = decoded.slice(7).trim();
+  if (body.endsWith(";")) {
+    body = body.slice(0, -1).trim();
+  }
+
+  let rawUrl: string | undefined;
+  if (body.slice(0, 4).toLowerCase() === "url(") {
+    const closeIdx = body.indexOf(")");
+    if (closeIdx === -1) {
+      return false;
+    }
+    const inner = body.slice(4, closeIdx).trim();
+    if (
+      (inner.startsWith('"') && inner.endsWith('"') && inner.length >= 2) ||
+      (inner.startsWith("'") && inner.endsWith("'") && inner.length >= 2)
+    ) {
+      rawUrl = inner.slice(1, -1).trim();
+    } else if (inner.length > 0 && !/[\s"']/.test(inner)) {
+      rawUrl = inner;
+    }
+  } else if (body.startsWith('"') || body.startsWith("'")) {
+    const quote = body[0];
+    const closeIdx = body.indexOf(quote, 1);
+    if (closeIdx > 1) {
+      rawUrl = body.slice(1, closeIdx).trim();
     }
   }
 
