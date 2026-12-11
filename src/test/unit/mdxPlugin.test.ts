@@ -372,5 +372,27 @@ Paragraph after cards.`;
     assert.ok(insideTablePos > 0, "Text after </table> must stay inside <Table>");
     assert.ok(tableBlockEnd > insideTablePos && tableBlockEnd < afterTablePos, "<Table> must not be closed by </table>");
   });
+
+  it("should not swallow the rest of the document when an unclosed PascalCase tag appears on a line", () => {
+    const doc = [
+      "<TODO>",
+      "",
+      "Important paragraph that must remain outside any custom component card.",
+      "",
+      "## Next Heading",
+    ].join("\n");
+
+    const result = provider.computeDiff(doc, doc);
+    assert.strictEqual(
+      result.html.includes("mdx-fallback-card"),
+      false,
+      `Unclosed capitalized tag must not wrap document in mdx-fallback-card: ${result.html}`,
+    );
+    assert.ok(
+      result.html.includes("Important paragraph that must remain outside any custom component card."),
+      "Subsequent paragraph must be preserved",
+    );
+    assert.ok(result.html.includes("<h2"), "Subsequent heading must still be parsed as a heading");
+  });
 });
 

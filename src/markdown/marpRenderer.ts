@@ -500,6 +500,66 @@ function isKeyframeSelectorList(selector: string): boolean {
   });
 }
 
+const ALLOWED_IMPORT_HOSTS = new Set([
+  "fonts.googleapis.com",
+  "fonts.gstatic.com",
+]);
+
+/**
+ * Validates that an extracted `@import` rule only loads stylesheets from trusted
+ * font CDNs over HTTPS so malicious Marp documents cannot load arbitrary external CSS
+ * in standalone exported HTML.
+ */
+function isSafeCssImportRule(rule: string): boolean {
+  const decoded = decodeCssTextForInspection(rule).trim();
+  if (
+    !decoded.toLowerCase().startsWith("@import") ||
+    decoded.length <= 7 ||
+    !/[\s"']/.test(decoded[7])
+  ) {
+    return false;
+  }
+
+  let body = decoded.slice(7).trim();
+  if (body.endsWith(";")) {
+    body = body.slice(0, -1).trim();
+  }
+
+  let rawUrl: string | undefined;
+  if (body.slice(0, 4).toLowerCase() === "url(") {
+    const closeIdx = body.indexOf(")");
+    if (closeIdx === -1) {
+      return false;
+    }
+    const inner = body.slice(4, closeIdx).trim();
+    if (
+      (inner.startsWith('"') && inner.endsWith('"') && inner.length >= 2) ||
+      (inner.startsWith("'") && inner.endsWith("'") && inner.length >= 2)
+    ) {
+      rawUrl = inner.slice(1, -1).trim();
+    } else if (inner.length > 0 && !/[\s"']/.test(inner)) {
+      rawUrl = inner;
+    }
+  } else if (body.startsWith('"') || body.startsWith("'")) {
+    const quote = body[0];
+    const closeIdx = body.indexOf(quote, 1);
+    if (closeIdx > 1) {
+      rawUrl = body.slice(1, closeIdx).trim();
+    }
+  }
+
+  if (!rawUrl) {
+    return false;
+  }
+
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "https:" && ALLOWED_IMPORT_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Scopes Marp-generated CSS to a specific selector to prevent cross-pane conflicts.
  */
@@ -509,8 +569,8 @@ export function scopeMarpCss(
 ): { charsets: string[]; imports: string[]; scoped: string } {
   const { charsets, imports, cleanedCss } = extractCssAtRules(css);
 
-  // Scopes selectors robustly, skipping comments and quoted strings so '{'/'}' inside them
-  // cannot corrupt brace depth or selector scoping.
+  // Scopes selectors robustly, skipping comments, quoted strings, and backslash escapes
+  // so '{'/'}' inside them cannot corrupt brace depth or selector scoping.
   let scoped = "";
   let i = 0;
   const stack: string[] = [];
@@ -528,6 +588,11 @@ export function scopeMarpCss(
       const end = scanQuotedCssString(cleanedCss, i);
       buffer += cleanedCss.slice(i, end);
       i = end;
+      continue;
+    }
+    if (char === "\\" && i + 1 < cleanedCss.length) {
+      buffer += cleanedCss.slice(i, i + 2);
+      i += 2;
       continue;
     }
     if (char === "{") {
@@ -556,11 +621,11 @@ export function scopeMarpCss(
             if (!trimmed) {
               return "";
             }
-            if (trimmed.startsWith("div.marpit")) {
-              return trimmed.replace(/^div\.marpit/, scopeSelector);
+            if (/^div\.marpit(?![a-zA-Z0-9_-])/.test(trimmed)) {
+              return trimmed.replace(/^div\.marpit(?![a-zA-Z0-9_-])/, scopeSelector);
             }
-            if (trimmed.startsWith(".marpit")) {
-              return trimmed.replace(/^\.marpit/, scopeSelector);
+            if (/^\.marpit(?![a-zA-Z0-9_-])/.test(trimmed)) {
+              return trimmed.replace(/^\.marpit(?![a-zA-Z0-9_-])/, scopeSelector);
             }
             return `${scopeSelector} ${trimmed}`;
           })
@@ -601,7 +666,7 @@ export function scopeMarpCss(
 
   return {
     charsets: charsets.map(sanitizeCssForStyleTag),
-    imports: imports.map(sanitizeCssForStyleTag),
+    imports: imports.filter(isSafeCssImportRule).map(sanitizeCssForStyleTag),
     scoped: sanitizeCssForStyleTag(neutralizeOverlayPositioning(scoped)),
   };
 }
