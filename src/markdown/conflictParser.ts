@@ -11,6 +11,7 @@ import { escapeHtml } from "./sanitizer";
 export interface CommonBlock {
   type: "common";
   text: string;
+  eol?: "\r\n" | "\n";
 }
 
 export interface ConflictBlock {
@@ -28,6 +29,7 @@ export interface ConflictBlock {
   mineLineCount?: number;
   theirsLineCount?: number;
   baseLineCount?: number;
+  eol?: "\r\n" | "\n";
 }
 
 export type DocBlock = CommonBlock | ConflictBlock;
@@ -248,6 +250,7 @@ export function renderConflictBlocks(
  * into a sequence of Common and Conflict blocks.
  */
 export function parseConflictBlocks(content: string): DocBlock[] {
+  const eol: "\r\n" | "\n" = content.includes("\r\n") ? "\r\n" : "\n";
   const lines = content.split(/\r?\n/);
   const blocks: DocBlock[] = [];
 
@@ -258,7 +261,6 @@ export function parseConflictBlocks(content: string): DocBlock[] {
   let conflictMineLines: string[] = [];
   let conflictBaseLines: string[] = [];
   let conflictTheirsLines: string[] = [];
-  let mineLabel = "";
   let rawMineLabel = "";
   let baseLabel = "";
   let hasBase = false;
@@ -292,7 +294,8 @@ export function parseConflictBlocks(content: string): DocBlock[] {
       if (currentCommonLines.length > 0) {
         blocks.push({
           type: "common",
-          text: currentCommonLines.join("\n"),
+          text: currentCommonLines.join(eol),
+          ...(eol === "\r\n" ? { eol } : {}),
         });
         currentCommonLines = [];
       }
@@ -300,7 +303,6 @@ export function parseConflictBlocks(content: string): DocBlock[] {
       section = "mine";
       conflictStartLine = i;
       rawMineLabel = line.substring(7).trim();
-      mineLabel = rawMineLabel || "Current (Mine)";
       baseLabel = "";
       hasBase = false;
       conflictMineLines = [];
@@ -325,18 +327,20 @@ export function parseConflictBlocks(content: string): DocBlock[] {
       continue;
     }
 
-    if (inConflict && /^>>>>>>>(?:\s|$)/.test(line)) {
-      const theirsLabel = line.substring(7).trim() || "Incoming (Theirs)";
-      const mine = conflictMineLines.join("\n");
-      const theirs = conflictTheirsLines.join("\n");
-      const base = hasBase ? conflictBaseLines.join("\n") : undefined;
+    if (inConflict && section === "theirs" && /^>>>>>>>(?:\s|$)/.test(line)) {
+      const rawTheirsLabel = line.substring(7).trim();
+      const mineLabel = rawMineLabel || undefined;
+      const theirsLabel = rawTheirsLabel || undefined;
+      const mine = conflictMineLines.join(eol);
+      const theirs = conflictTheirsLines.join(eol);
+      const base = hasBase ? conflictBaseLines.join(eol) : undefined;
       const contentFingerprint = crypto
         .createHash("sha256")
         .update(
           JSON.stringify([
-            mineLabel,
+            rawMineLabel,
             hasBase ? baseLabel : "",
-            theirsLabel,
+            rawTheirsLabel,
             mine,
             base ?? null,
             theirs,
@@ -360,6 +364,7 @@ export function parseConflictBlocks(content: string): DocBlock[] {
         mineLineCount: conflictMineLines.length,
         theirsLineCount: conflictTheirsLines.length,
         baseLineCount: conflictBaseLines.length,
+        ...(eol === "\r\n" ? { eol } : {}),
       });
       inConflict = false;
       continue;
@@ -386,7 +391,8 @@ export function parseConflictBlocks(content: string): DocBlock[] {
   if (currentCommonLines.length > 0) {
     blocks.push({
       type: "common",
-      text: currentCommonLines.join("\n"),
+      text: currentCommonLines.join(eol),
+      ...(eol === "\r\n" ? { eol } : {}),
     });
   }
 
@@ -397,6 +403,7 @@ export function parseConflictBlocks(content: string): DocBlock[] {
  * Reconstructs document text based on conflict choices made by the user.
  */
 export function reconstructDocument(blocks: DocBlock[]): string {
+  const eol: "\r\n" | "\n" = blocks.some((b) => b.eol === "\r\n") ? "\r\n" : "\n";
   const resultLines: string[] = [];
 
   for (const block of blocks) {
@@ -420,7 +427,7 @@ export function reconstructDocument(blocks: DocBlock[]): string {
         }
       } else {
         // Unresolved: keep conflict markers intact
-        resultLines.push(`<<<<<<< ${block.mineLabel || "HEAD"}`);
+        resultLines.push(block.mineLabel ? `<<<<<<< ${block.mineLabel}` : "<<<<<<<");
         if ((block.mineLineCount ?? (block.mine.length > 0 ? 1 : 0)) > 0) {
           resultLines.push(block.mine);
         }
@@ -434,10 +441,10 @@ export function reconstructDocument(blocks: DocBlock[]): string {
         if ((block.theirsLineCount ?? (block.theirs.length > 0 ? 1 : 0)) > 0) {
           resultLines.push(block.theirs);
         }
-        resultLines.push(`>>>>>>> ${block.theirsLabel || "Incoming"}`);
+        resultLines.push(block.theirsLabel ? `>>>>>>> ${block.theirsLabel}` : ">>>>>>>");
       }
     }
   }
 
-  return resultLines.join("\n");
+  return resultLines.join(eol);
 }

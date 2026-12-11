@@ -358,4 +358,70 @@ Theirs line 2
       `Expected cspSource in img-src directive, got: ${shellWithCspSource}`,
     );
   });
+
+  it("should rescue malformed conflict block missing ======= separator as common text", () => {
+    const text = [
+      "Before",
+      "<<<<<<< HEAD",
+      "Some content without separator",
+      ">>>>>>> branch",
+      "After",
+    ].join("\n");
+
+    const blocks = parseConflictBlocks(text);
+    const conflicts = blocks.filter((b) => b.type === "conflict");
+    assert.strictEqual(conflicts.length, 0, "Malformed block without ======= must not become a conflict");
+    assert.strictEqual(reconstructDocument(blocks), text);
+  });
+
+  it("should preserve bare conflict markers without injecting synthetic labels on unresolved blocks", () => {
+    const text = [
+      "<<<<<<<",
+      "Mine A",
+      "=======",
+      "Theirs A",
+      ">>>>>>>",
+      "Middle",
+      "<<<<<<<",
+      "Mine B",
+      "=======",
+      "Theirs B",
+      ">>>>>>>",
+    ].join("\n");
+
+    const blocks = parseConflictBlocks(text);
+    const conflicts = blocks.filter((b) => b.type === "conflict");
+    assert.strictEqual(conflicts.length, 2);
+    conflicts[0].choice = "mine";
+
+    const reconstructed = reconstructDocument(blocks);
+    assert.strictEqual(
+      reconstructed,
+      ["Mine A", "Middle", "<<<<<<<", "Mine B", "=======", "Theirs B", ">>>>>>>"].join("\n"),
+    );
+
+    const rendered = renderConflictBlocks(blocks);
+    assert.ok(rendered.includes("Current (Mine)"), "Render should still display fallback mine label");
+    assert.ok(rendered.includes("Incoming (Theirs)"), "Render should still display fallback theirs label");
+  });
+
+  it("should preserve CRLF line endings when reconstructing documents", () => {
+    const text = [
+      "Line 1",
+      "<<<<<<< HEAD",
+      "Mine",
+      "=======",
+      "Theirs",
+      ">>>>>>> branch",
+      "Line 2",
+    ].join("\r\n");
+
+    const blocks = parseConflictBlocks(text);
+    assert.strictEqual(reconstructDocument(blocks), text);
+
+    const conflict = blocks.find((b) => b.type === "conflict");
+    assert.ok(conflict && conflict.type === "conflict");
+    conflict.choice = "theirs";
+    assert.strictEqual(reconstructDocument(blocks), "Line 1\r\nTheirs\r\nLine 2");
+  });
 });
