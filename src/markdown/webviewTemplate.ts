@@ -1243,17 +1243,29 @@ export function getWebviewContent(
         body:not(.inline-mode) #left-pane  li[data-all-inserted],
         body:not(.inline-mode) #right-pane li[data-all-deleted]  { display: none !important; }
 
-        /* Ensure block insertions/deletions in lists have visible background colors */
+        /* Ensure block insertions/deletions in lists have single, clean highlight colors without nested underline/double tint */
         li[data-all-inserted] {
-            background-color: rgba(34, 197, 94, 0.25) !important;
-            width: fit-content;
+            background-color: rgba(74, 222, 128, 0.2) !important;
+            border-radius: 4px;
             max-width: 100%;
         }
         li[data-all-deleted] {
             background-color: rgba(248, 113, 113, 0.2) !important;
-            text-decoration: line-through;
-            width: fit-content;
+            border-radius: 4px;
             max-width: 100%;
+        }
+        #right-pane li[data-all-inserted] ins,
+        li[data-all-inserted] :is(ins, ins.diffins, ins.diffmod) {
+            background-color: transparent !important;
+            border-bottom: none !important;
+            text-decoration: none !important;
+        }
+        #left-pane li[data-all-deleted] del,
+        #right-pane li[data-all-deleted] del,
+        li[data-all-deleted] :is(del, del.diffdel, del.diffmod) {
+            background-color: transparent !important;
+            border-bottom: none !important;
+            text-decoration: none !important;
         }
 
         /* Folded Region Styles */
@@ -2300,8 +2312,12 @@ export function getWebviewContent(
             ${safeInsertedColor ? `--custom-ins-bg: ${safeInsertedColor};` : ""}
             ${safeDeletedColor ? `--custom-del-bg: ${safeDeletedColor};` : ""}
         }
-        ${safeInsertedColor ? `ins.diffins, ins.diffmod, .diff-col-ins { background-color: var(--custom-ins-bg) !important; }` : ""}
-        ${safeDeletedColor ? `del.diffdel, del.diffmod, .diff-col-del { background-color: var(--custom-del-bg) !important; }` : ""}
+        ${safeInsertedColor ? `ins.diffins, ins.diffmod, .diff-col-ins { background-color: var(--custom-ins-bg) !important; }
+        li[data-all-inserted] { background-color: var(--custom-ins-bg) !important; }
+        #right-pane li[data-all-inserted] ins { background-color: transparent !important; }` : ""}
+        ${safeDeletedColor ? `del.diffdel, del.diffmod, .diff-col-del { background-color: var(--custom-del-bg) !important; }
+        li[data-all-deleted] { background-color: var(--custom-del-bg) !important; }
+        #left-pane li[data-all-deleted] del, #right-pane li[data-all-deleted] del { background-color: transparent !important; }` : ""}
     </style>
 </head>
 <body class="VRT_LAYOUT_CLASS ${defaultViewMode === "inline" ? "inline-mode" : ""} ${marpCss ? "marp-mode" : ""} ${showGutterMarkers ? "show-gutter-markers" : ""} ${showGitBlame ? "show-git-blame" : ""}">
