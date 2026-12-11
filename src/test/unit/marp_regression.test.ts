@@ -225,7 +225,14 @@ theme: gaia
     `;
     const { imports, scoped } = scopeMarpCss(rawCss, "#left-pane .marpit");
     assert.strictEqual(imports.length, 1, `Only trusted Google Fonts @import should remain: ${JSON.stringify(imports)}`);
-    assert.ok(imports[0].includes("fonts.googleapis.com"));
+    const trustedImportUrl = imports[0]
+      .replace(/^@import\s+/i, "")
+      .replace(/;$/, "")
+      .replace(/^url\((.*)\)$/i, "$1")
+      .replace(/^['"]|['"]$/g, "")
+      .trim();
+    const trustedImportHost = new URL(trustedImportUrl).hostname.toLowerCase();
+    assert.strictEqual(trustedImportHost, "fonts.googleapis.com");
     assert.ok(scoped.includes("#left-pane .marpit .esc\\{brace\\}"), `Escaped braces must not break scoping: ${scoped}`);
     assert.ok(scoped.includes("#left-pane .marpit .marpit-custom"), `.marpit-custom must not be corrupted: ${scoped}`);
     assert.ok(scoped.includes("#left-pane .marpit div.marpit-wrapper"), `div.marpit-wrapper must not be corrupted: ${scoped}`);
