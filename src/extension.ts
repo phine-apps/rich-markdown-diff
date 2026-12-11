@@ -202,11 +202,21 @@ function createImageResolver(fileUri: vscode.Uri, webview: vscode.Webview) {
     }
 
     try {
-      // Resolve path relative to the document
-      // We use joinPath with '..' to start from the directory of the baseUri
+      // Resolve path relative to the document or workspace root for root-relative paths
       let resolvedUri: vscode.Uri;
       if (src.startsWith("/")) {
-        resolvedUri = vscode.Uri.file(src);
+        const workspaceFolder =
+          vscode.workspace.getWorkspaceFolder(baseUri) ??
+          vscode.workspace.workspaceFolders?.[0];
+        const fsUri = vscode.Uri.file(src);
+        if (workspaceFolder && !isPathInsideRoot(fsUri, baseUri)) {
+          resolvedUri = vscode.Uri.joinPath(
+            workspaceFolder.uri,
+            src.replace(/^\/+/, ""),
+          );
+        } else {
+          resolvedUri = fsUri;
+        }
       } else {
         resolvedUri = vscode.Uri.joinPath(baseUri, "..", src);
       }

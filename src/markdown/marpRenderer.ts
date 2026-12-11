@@ -500,6 +500,43 @@ function isKeyframeSelectorList(selector: string): boolean {
   });
 }
 
+const ALLOWED_IMPORT_HOSTS = new Set([
+  "fonts.googleapis.com",
+  "fonts.gstatic.com",
+]);
+
+/**
+ * Validates that an extracted `@import` rule only loads stylesheets from trusted
+ * font CDNs over HTTPS so malicious Marp documents cannot load arbitrary external CSS
+ * in standalone exported HTML.
+ */
+function isSafeCssImportRule(rule: string): boolean {
+  const decoded = decodeCssTextForInspection(rule).trim();
+  const body = decoded.replace(/^@import\s*/i, "").replace(/;\s*$/, "").trim();
+  let rawUrl: string | undefined;
+
+  const urlFnMatch = body.match(/^url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)]+))\s*\)/i);
+  if (urlFnMatch) {
+    rawUrl = (urlFnMatch[1] ?? urlFnMatch[2] ?? urlFnMatch[3] ?? "").trim();
+  } else {
+    const strMatch = body.match(/^(?:"([^"]*)"|'([^']*)')/);
+    if (strMatch) {
+      rawUrl = (strMatch[1] ?? strMatch[2] ?? "").trim();
+    }
+  }
+
+  if (!rawUrl) {
+    return false;
+  }
+
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "https:" && ALLOWED_IMPORT_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Scopes Marp-generated CSS to a specific selector to prevent cross-pane conflicts.
  */
@@ -509,8 +546,8 @@ export function scopeMarpCss(
 ): { charsets: string[]; imports: string[]; scoped: string } {
   const { charsets, imports, cleanedCss } = extractCssAtRules(css);
 
-  // Scopes selectors robustly, skipping comments and quoted strings so '{'/'}' inside them
-  // cannot corrupt brace depth or selector scoping.
+  // Scopes selectors robustly, skipping comments, quoted strings, and backslash escapes
+  // so '{'/'}' inside them cannot corrupt brace depth or selector scoping.
   let scoped = "";
   let i = 0;
   const stack: string[] = [];
@@ -528,6 +565,11 @@ export function scopeMarpCss(
       const end = scanQuotedCssString(cleanedCss, i);
       buffer += cleanedCss.slice(i, end);
       i = end;
+      continue;
+    }
+    if (char === "\\" && i + 1 < cleanedCss.length) {
+      buffer += cleanedCss.slice(i, i + 2);
+      i += 2;
       continue;
     }
     if (char === "{") {
@@ -556,11 +598,11 @@ export function scopeMarpCss(
             if (!trimmed) {
               return "";
             }
-            if (trimmed.startsWith("div.marpit")) {
-              return trimmed.replace(/^div\.marpit/, scopeSelector);
+            if (/^div\.marpit(?![a-zA-Z0-9_-])/.test(trimmed)) {
+              return trimmed.replace(/^div\.marpit(?![a-zA-Z0-9_-])/, scopeSelector);
             }
-            if (trimmed.startsWith(".marpit")) {
-              return trimmed.replace(/^\.marpit/, scopeSelector);
+            if (/^\.marpit(?![a-zA-Z0-9_-])/.test(trimmed)) {
+              return trimmed.replace(/^\.marpit(?![a-zA-Z0-9_-])/, scopeSelector);
             }
             return `${scopeSelector} ${trimmed}`;
           })
@@ -601,7 +643,7 @@ export function scopeMarpCss(
 
   return {
     charsets: charsets.map(sanitizeCssForStyleTag),
-    imports: imports.map(sanitizeCssForStyleTag),
+    imports: imports.filter(isSafeCssImportRule).map(sanitizeCssForStyleTag),
     scoped: sanitizeCssForStyleTag(neutralizeOverlayPositioning(scoped)),
   };
 }

@@ -399,22 +399,14 @@ export default function mdxPlugin(md: MarkdownIt) {
       return true;
     }
 
-    if (silent) {
-      return true;
-    }
-
     // Multi-line block tags containing nested content (requires searching for matching closing tag </Tag>)
-    const tokenOpen = state.push("mdx_open", "div", 1);
-    tokenOpen.markup = fullTag;
-    tokenOpen.map = [startLine, startLine + 1];
-    tokenOpen.meta = { tagName, attrs };
-
     let nextLine = startLine + 1;
     let depth = 1;
     let fence: FenceState | null = null;
     const closeTag = `</${tagName}>`;
     let closeLineBefore = "";
     let closeLineAfter = "";
+    let foundClose = false;
 
     while (nextLine < endLine) {
       const nextPos = state.bMarks[nextLine] + state.tShift[nextLine];
@@ -433,10 +425,26 @@ export default function mdxPlugin(md: MarkdownIt) {
       if (scan.closedAtZero) {
         closeLineBefore = nextLineText.slice(0, scan.closeStart).trimEnd();
         closeLineAfter = nextLineText.slice(scan.closeEnd).trim();
+        foundClose = true;
         break;
       }
       nextLine++;
     }
+
+    if (!foundClose) {
+      // No matching closing tag exists before EOF; fall back to standard Markdown parsing
+      // instead of swallowing the rest of the document into a custom component card.
+      return false;
+    }
+
+    if (silent) {
+      return true;
+    }
+
+    const tokenOpen = state.push("mdx_open", "div", 1);
+    tokenOpen.markup = fullTag;
+    tokenOpen.map = [startLine, startLine + 1];
+    tokenOpen.meta = { tagName, attrs };
 
     const pushParagraphLine = (lineNum: number, content: string) => {
       const pOpen = state.push("paragraph_open", "p", 1);
