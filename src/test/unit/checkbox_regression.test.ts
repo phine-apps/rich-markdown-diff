@@ -82,5 +82,16 @@ describe("Checkbox Regression Test", () => {
     assert.ok(diffHtml.includes("Task A"), "Task A text must be present in diff HTML");
     assert.ok(diffHtml.includes("Task C"), "Task C text must be present in diff HTML");
   });
+
+  it('should not wrap unchanged task checkboxes preceding <p> or <div> in <del>', () => {
+    const { cleanupCheckboxArtifacts } = require('../../markdown/structuralDiff');
+    const unchangedHtml = '<li><input class="task-list-item-checkbox" type="checkbox"><p>Unchanged item</p></li>';
+    const cleaned = cleanupCheckboxArtifacts(unchangedHtml);
+    assert.strictEqual(cleaned, unchangedHtml, "Unchanged checkbox before <p> must not be wrapped in <del>");
+
+    const deletedArtifact = '<li><input class="task-list-item-checkbox" type="checkbox"> <del>[ ]</del></li>';
+    const cleanedDeleted = cleanupCheckboxArtifacts(deletedArtifact);
+    assert.ok(cleanedDeleted.includes('<del class="diffdel"><input'), "Orphaned checkbox before <del>[ should still be wrapped");
+  });
 });
 

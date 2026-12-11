@@ -212,4 +212,23 @@ theme: gaia
       `Attribute selector with comma must not be split: ${scoped}`,
     );
   });
+
+  it("should skip backslash-escaped braces, enforce .marpit boundary, and filter untrusted @import in scopeMarpCss", () => {
+    const rawCss = `
+      @import url("https://attacker.example/evil.css");
+      @import "http://insecure.example/style.css";
+      @import url("https://fonts.googleapis.com/css2?family=Roboto:wght@400;700");
+      .esc\\{brace\\} { color: red; }
+      .marpit-custom { padding: 4px; }
+      div.marpit-wrapper { margin: 8px; }
+      .after { color: green; }
+    `;
+    const { imports, scoped } = scopeMarpCss(rawCss, "#left-pane .marpit");
+    assert.strictEqual(imports.length, 1, `Only trusted Google Fonts @import should remain: ${JSON.stringify(imports)}`);
+    assert.ok(imports[0].includes("fonts.googleapis.com"));
+    assert.ok(scoped.includes("#left-pane .marpit .esc\\{brace\\}"), `Escaped braces must not break scoping: ${scoped}`);
+    assert.ok(scoped.includes("#left-pane .marpit .marpit-custom"), `.marpit-custom must not be corrupted: ${scoped}`);
+    assert.ok(scoped.includes("#left-pane .marpit div.marpit-wrapper"), `div.marpit-wrapper must not be corrupted: ${scoped}`);
+    assert.ok(scoped.includes("#left-pane .marpit .after"), `Following rule must remain properly scoped: ${scoped}`);
+  });
 });

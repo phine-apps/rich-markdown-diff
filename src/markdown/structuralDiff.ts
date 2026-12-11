@@ -3612,11 +3612,11 @@ export function normalizeMathBlockDiffs(html: string): string {
 
 export function cleanupCheckboxArtifacts(html: string): string {
   let result = html.replace(
-    /(<input[^>]+class="task-list-item-checkbox"[^>]*>)(\s*)(?=(?:<p\b|<div\b|<del[^>]*>\s*\[))/gi,
+    /(<input[^>]+class="task-list-item-checkbox"[^>]*>)(\s*)(?=<del[^>]*>\s*\[)/gi,
     '<del class="diffdel">$1</del>$2',
   );
   result = result.replace(
-    /(<input[^>]+class="task-list-item-checkbox"[^>]*>)(\s*)(?=(?:<p\b|<div\b|<ins[^>]*>\s*\[))/gi,
+    /(<input[^>]+class="task-list-item-checkbox"[^>]*>)(\s*)(?=<ins[^>]*>\s*\[)/gi,
     '<ins class="diffins">$1</ins>$2',
   );
   return result;
