@@ -778,7 +778,11 @@ export function attachDiffWebviewMessageHandler(
   getState: () => DiffPanelState | undefined,
   options?: { originalUnavailableMessage?: string },
 ): vscode.Disposable {
-  return panel.webview.onDidReceiveMessage(async (message) => {
+  return panel.webview.onDidReceiveMessage(async (rawMessage: unknown) => {
+    if (!rawMessage || typeof rawMessage !== "object") {
+      return;
+    }
+    const message = rawMessage as Record<string, any>;
     if (message.command === "ready") {
       isWebviewReadyForTesting = true;
       return;
@@ -852,8 +856,13 @@ export function attachDiffWebviewMessageHandler(
         const response: {
           command: "receiveBlockSource";
           content: string;
+          documentVersion: number;
           requestId?: number | string;
-        } = { command: "receiveBlockSource", content };
+        } = {
+          command: "receiveBlockSource",
+          content,
+          documentVersion: document.version,
+        };
         if (
           typeof message.requestId === "number" ||
           typeof message.requestId === "string"
@@ -904,6 +913,21 @@ export function attachDiffWebviewMessageHandler(
 
       try {
         const document = await vscode.workspace.openTextDocument(uri);
+        if (
+          message.documentVersion !== undefined &&
+          (typeof message.documentVersion !== "number" ||
+            !Number.isInteger(message.documentVersion) ||
+            message.documentVersion !== document.version)
+        ) {
+          panel.webview.postMessage({ command: "quickEditDisabled" });
+          vscode.window.showWarningMessage(
+            l10n.t(
+              "The document has changed since Quick Edit opened. Please try again after the diff refreshes.",
+            ),
+          );
+          return;
+        }
+
         if (start >= document.lineCount) {
           panel.webview.postMessage({ command: "quickEditDisabled" });
           vscode.window.showWarningMessage(
@@ -924,9 +948,9 @@ export function attachDiffWebviewMessageHandler(
           document.validatePosition(new vscode.Position(end, 0)),
         );
 
-        // Ensure newContent ends with newline if we replaced full lines
+        // Ensure non-empty newContent ends with newline if we replaced full lines
         let text = newContent;
-        if (end < document.lineCount && !text.endsWith("\n")) {
+        if (text.length > 0 && end < document.lineCount && !text.endsWith("\n")) {
           text += "\n";
         }
 
@@ -1249,6 +1273,9 @@ async function bindDiffPanel(
   };
 
   const scheduleUpdate = (trigger: DiffPanelUpdateTrigger) => {
+    if (isDisposed) {
+      return;
+    }
     if (timeout) {
       clearTimeout(timeout);
     }
@@ -1332,7 +1359,9 @@ async function bindDiffPanel(
       if (queuedTrigger) {
         const nextTrigger = queuedTrigger;
         queuedTrigger = undefined;
-        scheduleUpdate(nextTrigger);
+        if (!isDisposed) {
+          scheduleUpdate(nextTrigger);
+        }
       }
     }
   };
@@ -1533,14 +1562,21 @@ export function activate(context: vscode.ExtensionContext) {
       },
     ),
     vscode.commands.registerCommand("rich-markdown-diff.exportHtml", async () => {
-      if (!activePanel) {
+      const targetPanel = activePanel;
+      if (!targetPanel) {
         vscode.window.showWarningMessage(
           l10n.t("No active diff panel found to export."),
         );
         return;
       }
 
-      let cleanTitle = activePanel.title
+      const initialHtml = targetPanel.webview.html;
+      let isTargetDisposed = false;
+      const disposeSubscription = targetPanel.onDidDispose(() => {
+        isTargetDisposed = true;
+      });
+
+      let cleanTitle = targetPanel.title
         .replace(/[\/\\:\*\?"<>\|]/g, "_")
         .trim();
       cleanTitle = cleanTitle.replace(/\.[a-zA-Z0-9]+$/i, "");
@@ -1555,20 +1591,20 @@ export function activate(context: vscode.ExtensionContext) {
           )
         : undefined;
 
-      const saveUri = await vscode.window.showSaveDialog({
-        defaultUri,
-        filters: {
-          "HTML Files": ["html"],
-        },
-        saveLabel: l10n.t("Export HTML"),
-      });
-
-      if (!saveUri) {
-        return;
-      }
-
       try {
-        const rawHtml = activePanel.webview.html;
+        const saveUri = await vscode.window.showSaveDialog({
+          defaultUri,
+          filters: {
+            "HTML Files": ["html"],
+          },
+          saveLabel: l10n.t("Export HTML"),
+        });
+
+        if (!saveUri) {
+          return;
+        }
+
+        const rawHtml = isTargetDisposed ? initialHtml : targetPanel.webview.html;
         const allowedRoots = [
           vscode.Uri.joinPath(context.extensionUri, "media").fsPath,
           vscode.Uri.joinPath(context.extensionUri, "data").fsPath,
@@ -1599,6 +1635,8 @@ export function activate(context: vscode.ExtensionContext) {
         vscode.window.showErrorMessage(
           l10n.t("Failed to export HTML: {0}", String(error)),
         );
+      } finally {
+        disposeSubscription.dispose();
       }
     }),
   );
@@ -1675,6 +1713,20 @@ export function activate(context: vscode.ExtensionContext) {
         getDiffPanelOptions(context),
       );
 
+      let isDisposed = false;
+      const panelDisposables: { message?: vscode.Disposable } = {};
+      attachPanelTracking(panel);
+      context.subscriptions.push(panel);
+      const disposeSubscription = panel.onDidDispose(() => {
+        isDisposed = true;
+        panelDisposables.message?.dispose();
+        disposeSubscription.dispose();
+        const idx = context.subscriptions.indexOf(panel);
+        if (idx > -1) {
+          context.subscriptions.splice(idx, 1);
+        }
+      });
+
       const resolver = createImageResolver(document.uri, panel.webview);
       const { html: diffHtml, marpCss, marpJs } = diffProvider.computeDiff(
         clipboardText,
@@ -1690,6 +1742,9 @@ export function activate(context: vscode.ExtensionContext) {
         context.extensionUri,
         katexFontBaseUri,
       );
+      if (isDisposed) {
+        return;
+      }
       const mermaidJsUri = panel.webview.asWebviewUri(
         vscode.Uri.joinPath(
           context.extensionUri,
@@ -1747,10 +1802,9 @@ export function activate(context: vscode.ExtensionContext) {
         defaultFoldUnchanged,
       );
 
-      // Helper to track active panel for shortcuts
-      attachPanelTracking(panel);
-
-      context.subscriptions.push(panel);
+      if (isDisposed) {
+        return;
+      }
 
       panel.webview.html = webviewContent;
 
@@ -1773,14 +1827,10 @@ export function activate(context: vscode.ExtensionContext) {
           ),
         },
       );
-
-      panel.onDidDispose(() => {
+      panelDisposables.message = messageDisposable;
+      if (isDisposed) {
         messageDisposable.dispose();
-        const idx = context.subscriptions.indexOf(panel);
-        if (idx > -1) {
-          context.subscriptions.splice(idx, 1);
-        }
-      });
+      }
     },
   );
 

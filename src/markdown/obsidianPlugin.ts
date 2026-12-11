@@ -98,9 +98,12 @@ function obsidianPlugin(md: MarkdownIt, _options: ObsidianOptions = {}) {
       return false;
     }
 
-    const parts = rawContent.split("|");
-    const pageName = parts[0].trim();
-    const alias = parts.length > 1 ? parts[1].trim() : "";
+    const pipeIndex = rawContent.indexOf("|");
+    const pageName = (
+      pipeIndex === -1 ? rawContent : rawContent.slice(0, pipeIndex)
+    ).trim();
+    const alias =
+      pipeIndex === -1 ? "" : rawContent.slice(pipeIndex + 1).trim();
 
     if (!pageName) {
       return false;

@@ -670,4 +670,151 @@ p { position: sticky; top: 0; }
       `Rules after unmatched '}' must stay scoped: ${extraRes.scoped}`,
     );
   });
+
+  it("strips reserved Webview UI ids while preserving footnote/user anchors and uses containment-based pane checks (#5)", async () => {
+    const provider = new MarkdownDiffProvider();
+    await provider.waitForReady();
+
+    const md = [
+      '<div id="left-pane">spoof</div>',
+      '<div id="right-pane">spoof</div>',
+      '<div id="left-overview-ruler">spoof</div>',
+      '<div id="right-overview-ruler">spoof</div>',
+      '<div id="blame-tooltip">spoof</div>',
+      '<a id="left-content" href="#fn1">jump</a>',
+      '<div id="custom-anchor">ok</div>',
+      "",
+      "Footnote ref[^1]",
+      "",
+      "[^1]: Footnote body",
+    ].join("\n");
+
+    const { html: diffHtml } = provider.computeDiff(md, md);
+
+    for (const reserved of [
+      'id="left-pane"',
+      'id="right-pane"',
+      'id="left-overview-ruler"',
+      'id="right-overview-ruler"',
+      'id="blame-tooltip"',
+      'id="left-content"',
+    ]) {
+      assert.strictEqual(
+        diffHtml.includes(reserved),
+        false,
+        `Reserved Webview UI ${reserved} must be stripped from diffHtml: ${diffHtml}`,
+      );
+    }
+
+    assert.ok(diffHtml.includes('id="custom-anchor"'), "User anchor id should be preserved");
+    assert.ok(diffHtml.includes('id="fn-new-1"'), "Footnote id should be preserved");
+    assert.ok(diffHtml.includes('id="fnref-new-1"'), "Footnote backref id should be preserved");
+
+    const webview = provider.getWebviewContent(
+      diffHtml,
+      "",
+      "",
+      "",
+      "",
+      "Old",
+      "New",
+    );
+    assert.strictEqual(
+      webview.includes("closest('#left-pane')") || webview.includes("closest('#right-pane')"),
+      false,
+      "Webview script must not rely on closest('#left-pane'|'#right-pane') which can be spoofed by user content",
+    );
+    assert.strictEqual(
+      webview.includes("document.getElementById('blame-tooltip')") ||
+        webview.includes("document.getElementById('left-overview-ruler')") ||
+        webview.includes("document.getElementById('right-overview-ruler')"),
+      false,
+      "Webview script must not use bare document.getElementById for UI chrome placed after diffHtml",
+    );
+  });
+
+  it("restricts <input> to checkboxes, constrains SVG <image> schemes, blocks position:absolute, and strips raw HTML data-line spoofing (#6)", () => {
+    const provider = new MarkdownDiffProvider();
+
+    const inputMd = [
+      "- [x] Done",
+      '<input type="password" value="secret">',
+      '<input type="text" placeholder="email">',
+      '<svg><image href="ftp://evil.example/a.png" /><image href="https://example.com/ok.png" /></svg>',
+      '<div style="position:absolute;top:0;left:0;width:100%;height:100%">overlay</div>',
+      '<div data-line="0" data-line-end="50000">spoofed block</div>',
+      '<p>Inline <span data-line="12" data-line-end="999">spoof</span> and <span title="data-line=&quot;77&quot;">safe</span></p>',
+      "",
+      "$$\\frac{a}{b} + \\sqrt{x^2}$$",
+    ].join("\n");
+
+    const { html: diffHtml } = provider.computeDiff(inputMd, inputMd);
+
+    assert.strictEqual(
+      /type=["']?password/i.test(diffHtml),
+      false,
+      "<input type='password'> must be stripped",
+    );
+    assert.strictEqual(
+      /type=["']?text/i.test(diffHtml),
+      false,
+      "<input type='text'> must be stripped",
+    );
+    assert.ok(
+      /type=["']?checkbox/i.test(diffHtml),
+      "Task-list checkbox <input> must remain allowed",
+    );
+
+    assert.strictEqual(
+      diffHtml.includes("ftp://evil.example"),
+      false,
+      "SVG <image> must reject non-allowed schemes like ftp:",
+    );
+    assert.ok(
+      diffHtml.includes("https://example.com/ok.png"),
+      "SVG <image> should still allow https:",
+    );
+
+    assert.strictEqual(
+      /position\s*:\s*absolute/i.test(diffHtml),
+      false,
+      "position:absolute inline style must be stripped",
+    );
+    assert.ok(
+      diffHtml.includes('class="katex"') && /style="[^"]*top:\s*-/.test(diffHtml),
+      "KaTeX inline styles (top/height) must continue to work",
+    );
+
+    assert.strictEqual(
+      diffHtml.includes('data-line="50000"') || diffHtml.includes('data-line-end="50000"') || diffHtml.includes('data-line-end="999"'),
+      false,
+      "Raw HTML data-line / data-line-end spoofing must be stripped",
+    );
+    assert.ok(
+      diffHtml.includes('title="data-line=&quot;77&quot;"') || diffHtml.includes("title=\"data-line='77'\""),
+      "Quoted attribute values mentioning data-line must not be corrupted",
+    );
+  });
+
+  it("guards webview message listener against null/non-object payloads, non-finite syncScroll ratio, and tracks documentVersion (#7, #8)", () => {
+    const provider = new MarkdownDiffProvider();
+    const webview = provider.getWebviewContent("<p>diff</p>", "", "", "", "");
+
+    assert.ok(
+      webview.includes("if (!message || typeof message !== 'object' || typeof message.command !== 'string')"),
+      "Webview message listener must guard against null/non-object payloads",
+    );
+    assert.ok(
+      webview.includes("typeof ratio === 'number' && Number.isFinite(ratio)"),
+      "syncScroll must validate finite numeric ratio",
+    );
+    assert.ok(
+      webview.includes("if (typeof message.content === 'string')"),
+      "receiveBlockSource must validate string content",
+    );
+    assert.ok(
+      webview.includes("payload.documentVersion = documentVersion"),
+      "BlockEditor applyEdit payload must forward documentVersion",
+    );
+  });
 });

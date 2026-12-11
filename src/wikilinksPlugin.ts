@@ -28,8 +28,36 @@ interface WikilinkOptions {
   uriSuffix?: string;
 }
 
-function createHref(pageName: string, uriSuffix: string): string {
-  return `${encodeURI(pageName)}${uriSuffix}`;
+function sanitizeLoneSurrogates(input: string): string {
+  let out = "";
+  let changed = false;
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < input.length ? input.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += input[i] + input[i + 1];
+        i++;
+      } else {
+        out += "\uFFFD";
+        changed = true;
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      out += "\uFFFD";
+      changed = true;
+    } else {
+      out += input[i];
+    }
+  }
+  return changed ? out : input;
+}
+
+function createHref(pageName: string, uriSuffix: string): string | null {
+  try {
+    return `${encodeURI(sanitizeLoneSurrogates(pageName))}${uriSuffix}`;
+  } catch {
+    return null;
+  }
 }
 
 function wikilinksPlugin(md: MarkdownIt, options: WikilinkOptions = {}) {
@@ -53,7 +81,11 @@ function wikilinksPlugin(md: MarkdownIt, options: WikilinkOptions = {}) {
       return false;
     }
 
-    const [pagePart, labelPart] = rawContent.split("|", 2);
+    const pipeIndex = rawContent.indexOf("|");
+    const pagePart =
+      pipeIndex === -1 ? rawContent : rawContent.slice(0, pipeIndex);
+    const labelPart =
+      pipeIndex === -1 ? undefined : rawContent.slice(pipeIndex + 1);
     const pageName = pagePart.trim();
     const label = (labelPart ?? pagePart).trim();
 
@@ -61,11 +93,12 @@ function wikilinksPlugin(md: MarkdownIt, options: WikilinkOptions = {}) {
       return false;
     }
 
+    const href = createHref(pageName, uriSuffix);
+    if (!href || !md.validateLink(href)) {
+      return false;
+    }
+
     if (!silent) {
-      const href = createHref(pageName, uriSuffix);
-      if (!md.validateLink(href)) {
-        return false;
-      }
       const linkOpen = state.push("link_open", "a", 1);
       linkOpen.attrSet("href", md.normalizeLink(href));
       linkOpen.attrSet("class", "wikilink");

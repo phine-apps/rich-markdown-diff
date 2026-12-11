@@ -1764,6 +1764,10 @@ describe("MarkdownDiffProvider", () => {
       webview.includes("li[data-all-inserted]"),
       "Webview CSS should hide li[data-all-inserted] in the left pane",
     );
+    assert.ok(
+      webview.includes("#right-pane li[data-all-inserted] ins"),
+      "Webview CSS should suppress nested ins underline/double background inside li[data-all-inserted]",
+    );
   });
 
   it("should mark list items when an entire list is newly inserted", () => {
