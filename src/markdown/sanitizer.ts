@@ -24,6 +24,41 @@
 
 import sanitizeHtmlLib = require("sanitize-html");
 
+const RESERVED_WEBVIEW_IDS = new Set([
+  "left-pane",
+  "right-pane",
+  "left-content",
+  "right-content",
+  "left-breadcrumbs",
+  "right-breadcrumbs",
+  "left-overview-ruler",
+  "right-overview-ruler",
+  "blame-tooltip",
+  "status-msg",
+  "hljs-light-theme",
+  "hljs-dark-theme",
+]);
+
+const ALLOWED_IMAGE_SCHEMES = [
+  "http",
+  "https",
+  "data",
+  "vscode-webview-resource",
+  "vscode-resource",
+];
+
+function stripReservedWebviewId(attribs: Record<string, string>): Record<string, string> {
+  if (
+    typeof attribs.id === "string" &&
+    RESERVED_WEBVIEW_IDS.has(attribs.id.trim().toLowerCase())
+  ) {
+    const nextAttribs = { ...attribs };
+    delete nextAttribs.id;
+    return nextAttribs;
+  }
+  return attribs;
+}
+
 /**
  * Sanitizes HTML to prevent XSS.
  * Allows specific tags and attributes required for Mermaid, KaTeX, and Checkboxes.
@@ -218,21 +253,21 @@ export function sanitizeHtml(html: string): string {
     },
     allowedStyles: {
       "*": {
-        height: [/.*/],
-        width: [/.*/],
-        "min-width": [/.*/],
-        "max-width": [/.*/],
+        height: [/^(?:auto|inherit|initial|unset|min-content|max-content|fit-content|(?:\d+|\d*\.\d+)(?:px|em|ex|rem|ch|pt|pc|in|cm|mm|%)?)$/i],
+        width: [/^(?:auto|inherit|initial|unset|min-content|max-content|fit-content|(?:\d+|\d*\.\d+)(?:px|em|ex|rem|ch|pt|pc|in|cm|mm|%)?)$/i],
+        "min-width": [/^(?:auto|inherit|initial|unset|min-content|max-content|fit-content|(?:\d+|\d*\.\d+)(?:px|em|ex|rem|ch|pt|pc|in|cm|mm|%)?)$/i],
+        "max-width": [/^(?:none|auto|inherit|initial|unset|min-content|max-content|fit-content|(?:\d+|\d*\.\d+)(?:px|em|ex|rem|ch|pt|pc|in|cm|mm|%)?)$/i],
         "vertical-align": [/.*/],
         "margin-right": [/.*/],
         "margin-left": [/.*/],
         "margin-top": [/.*/],
         "margin-bottom": [/.*/],
-        top: [/.*/],
-        left: [/.*/],
+        top: [/^-?(?:\d+|\d*\.\d+)(?:em|ex|rem|px|pt|ch)?$/i],
+        left: [/^-?(?:\d+|\d*\.\d+)(?:em|ex|rem|px|pt|ch)?$/i],
         "padding-left": [/.*/],
         "padding-right": [/.*/],
         "border-bottom-width": [/.*/],
-        position: [/^relative$/, /^absolute$/],
+        position: [/^relative$/],
         display: [/^inline-block$/, /^block$/, /^none$/, /^inline$/],
         "text-align": [/.*/],
         color: [/.*/],
@@ -247,9 +282,23 @@ export function sanitizeHtml(html: string): string {
         "--background": [/^(?!.*(?:\\|\/\*|(?:url|image-set|-webkit-image-set)\s*\()).*$/i],
       },
     },
+    exclusiveFilter: (frame: { tag: string; attribs: Record<string, string> }) => {
+      if (frame.tag === "input") {
+        return (frame.attribs.type || "").trim().toLowerCase() !== "checkbox";
+      }
+      return false;
+    },
     transformTags: {
+      "*": (tagName: string, attribs: Record<string, string>) => ({
+        tagName,
+        attribs: stripReservedWebviewId(attribs),
+      }),
+      input: (tagName: string, attribs: Record<string, string>) => {
+        const nextAttribs = { ...stripReservedWebviewId(attribs), type: "checkbox" };
+        return { tagName, attribs: nextAttribs };
+      },
       a: (tagName: string, attribs: Record<string, string>) => {
-        const nextAttribs = { ...attribs };
+        const nextAttribs = { ...stripReservedWebviewId(attribs) };
 
         if (nextAttribs.target === "_blank") {
           const relValues = new Set(
@@ -281,13 +330,8 @@ export function sanitizeHtml(html: string): string {
     ],
     allowedSchemesAppliedToAttributes: ["href", "src", "action", "cite"],
     allowedSchemesByTag: {
-      img: [
-        "http",
-        "https",
-        "data",
-        "vscode-webview-resource",
-        "vscode-resource",
-      ],
+      img: ALLOWED_IMAGE_SCHEMES,
+      image: ALLOWED_IMAGE_SCHEMES,
     },
     allowedIframeHostnames: [],
     allowProtocolRelative: false,

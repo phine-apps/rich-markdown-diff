@@ -25,6 +25,7 @@
 import MarkdownIt = require("markdown-it");
 import hljs from "highlight.js";
 import { escapeHtml } from "./sanitizer";
+import { stripDataLineAttributes } from "./domUtils";
 import { loadMarp } from "./marpRenderer";
 
 const wikilinks = require("../wikilinksPlugin");
@@ -128,6 +129,29 @@ function configureRules(md: MarkdownIt) {
     
     return defaultImage(tokens, idx, options, env, self);
   };
+
+  stripRawHtmlDataLineAttributes(md);
+}
+
+/**
+ * Strips user-supplied `data-line` / `data-line-end` attributes from raw HTML
+ * blocks and inline HTML tags so Quick Edit and source-jump targets cannot be spoofed.
+ */
+function stripRawHtmlDataLineAttributes(md: MarkdownIt) {
+  for (const rule of ["html_block", "html_inline"] as const) {
+    const original = md.renderer.rules[rule];
+    if (original && (original as any)._stripsRawDataLine) {
+      continue;
+    }
+    const wrapped = (tokens: any, idx: any, options: any, env: any, self: any) => {
+      const rendered = original
+        ? original.call(self, tokens, idx, options, env, self)
+        : tokens[idx].content;
+      return stripDataLineAttributes(rendered);
+    };
+    (wrapped as any)._stripsRawDataLine = true;
+    md.renderer.rules[rule] = wrapped;
+  }
 }
 
 /**
@@ -200,9 +224,15 @@ export function injectLineNumbers(md: MarkdownIt) {
           if (prev.type === "dt_open" && prev.map) {
             if (prev.map[0] === startLine) {
               startLine++;
+              if (endLine !== undefined && endLine <= startLine) {
+                endLine = startLine + 1;
+              }
             }
             break;
           }
+        }
+        if (endLine !== undefined && endLine < startLine) {
+          endLine = startLine + 1;
         }
       }
 
@@ -329,6 +359,7 @@ export async function loadMarkdownPlugins(md: MarkdownIt): Promise<any> {
     // Also load Marp
     const marp = await loadMarp();
     if (marp && marp.markdown) {
+      stripRawHtmlDataLineAttributes(marp.markdown);
       injectLineNumbers(marp.markdown);
     }
     return marp;

@@ -1188,46 +1188,130 @@ export function applyStructuralDiffPipeline(
   return result;
 }
 
+interface DiffTagToken {
+  start: number;
+  end: number;
+  tagName: "ins" | "del";
+  isClosing: boolean;
+  isSelfClosing: boolean;
+}
+
+function scanDiffTagTokens(html: string): DiffTagToken[] {
+  const tokens: DiffTagToken[] = [];
+  let i = 0;
+  const len = html.length;
+
+  while (i < len) {
+    if (html[i] !== "<") {
+      const nextLt = html.indexOf("<", i + 1);
+      if (nextLt === -1) {
+        break;
+      }
+      i = nextLt;
+      continue;
+    }
+
+    if (html.startsWith("<!--", i)) {
+      const commentEnd = html.indexOf("-->", i + 4);
+      if (commentEnd === -1) {
+        break;
+      }
+      i = commentEnd + 3;
+      continue;
+    }
+
+    const isClosing = html[i + 1] === "/";
+    const nameStart = isClosing ? i + 2 : i + 1;
+    if (nameStart + 3 <= len) {
+      const candidate = html.slice(nameStart, nameStart + 3).toLowerCase();
+      const afterChar = html[nameStart + 3];
+      if (
+        (candidate === "ins" || candidate === "del") &&
+        (!afterChar || /[\s/>]/.test(afterChar))
+      ) {
+        const tagEnd = findOpeningTagEnd(html, nameStart + 3);
+        if (tagEnd === -1) {
+          break;
+        }
+        let isSelfClosing = false;
+        if (!isClosing) {
+          let k = tagEnd - 1;
+          while (k >= nameStart + 3 && /\s/.test(html[k])) {
+            k--;
+          }
+          isSelfClosing = k >= nameStart + 3 && html[k] === "/";
+        }
+        tokens.push({
+          start: i,
+          end: tagEnd + 1,
+          tagName: candidate,
+          isClosing,
+          isSelfClosing,
+        });
+        i = tagEnd + 1;
+        continue;
+      }
+    }
+
+    if (/[a-zA-Z!/]/.test(html[i + 1] || "")) {
+      const tagEnd = findOpeningTagEnd(html, i + 1);
+      if (tagEnd === -1) {
+        break;
+      }
+      i = tagEnd + 1;
+      continue;
+    }
+
+    i++;
+  }
+
+  return tokens;
+}
+
 /**
  * Final cleanup for unbalanced or redundant diff tags that might be
  * introduced during structural manipulation.
  */
 export function balanceDiffTags(html: string): string {
+  if (!/<(?:\/)?(?:ins|del)\b/i.test(html)) {
+    return html;
+  }
+
   const stack: string[] = [];
-  const tagRegex = /<(ins|del)\b[^>]*>|<\/(ins|del)>/gi;
-  let m;
+  const tokens = scanDiffTagTokens(html);
   let lastIndex = 0;
   let balanced = "";
 
-  while ((m = tagRegex.exec(html)) !== null) {
-    const fullTag = m[0];
-    const tagName = (m[1] || m[2]).toLowerCase();
-    const isClosing = fullTag.startsWith("</");
+  for (const tok of tokens) {
+    if (tok.isSelfClosing) {
+      continue;
+    }
 
-    if (isClosing) {
-      if (stack.length > 0 && stack[stack.length - 1] === tagName) {
+    if (tok.isClosing) {
+      if (stack.length > 0 && stack[stack.length - 1] === tok.tagName) {
         stack.pop();
-        balanced += html.substring(lastIndex, m.index + fullTag.length);
-      } else if (stack.includes(tagName)) {
+        balanced += html.substring(lastIndex, tok.end);
+      } else if (stack.includes(tok.tagName)) {
         // Crossed closing tag (e.g. <ins><del>...</ins></del>):
-        // Emit text before this closing tag, then close inner tags down to tagName
-        balanced += html.substring(lastIndex, m.index);
+        // Emit text before this closing tag, then close inner tags down to tok.tagName
+        balanced += html.substring(lastIndex, tok.start);
         while (stack.length > 0) {
           const popped = stack.pop()!;
           balanced += `</${popped}>`;
-          if (popped === tagName) {
+          if (popped === tok.tagName) {
             break;
           }
         }
       } else {
         // Stray closing tag - ignore and only include the text before it
-        balanced += html.substring(lastIndex, m.index);
+        balanced += html.substring(lastIndex, tok.start);
       }
+      lastIndex = tok.end;
     } else {
-      stack.push(tagName);
-      balanced += html.substring(lastIndex, m.index + fullTag.length);
+      stack.push(tok.tagName);
+      balanced += html.substring(lastIndex, tok.end);
+      lastIndex = tok.end;
     }
-    lastIndex = tagRegex.lastIndex;
   }
   balanced += html.substring(lastIndex);
 
@@ -1272,17 +1356,181 @@ function isAtBlockBoundary(
 }
 
 export function cleanupUnbalancedDiffTags(html: string): string {
-  // Protect pre/code blocks from having whitespace/newline diff tags stripped
+  // Protect pre/code blocks from having whitespace/newline diff tags stripped,
+  // while splitting any diff tags that cross <pre> / </pre> boundaries so no crossed tags are emitted.
   const preBlocks: string[] = [];
-  const maskedHtml = html.replace(/<pre\b[^>]*>[\s\S]*?<\/pre>/gi, (match) => {
-    // Inside <pre>, only remove strictly empty diff tags with no content at all
-    const cleanedPre = balanceDiffTags(
-      match.replace(/<(ins|del)[^>]*><\/\1>/gi, ""),
-    );
-    const token = `__PRE_CLEANUP_${preBlocks.length}_TOKEN__`;
-    preBlocks.push(cleanedPre);
-    return token;
-  });
+  const maskPreBlocks = (input: string): string => {
+    if (!/<pre\b/i.test(input)) {
+      return input;
+    }
+    const out: string[] = [];
+    let cursor = 0;
+    const preOpenRe = /<pre(?=[\s/>])/gi;
+    const outerStack: Array<{ tagName: "ins" | "del"; openTag: string }> = [];
+
+    const applyDiffTokensToStack = (
+      slice: string,
+      stack: Array<{ tagName: "ins" | "del"; openTag: string }>,
+    ) => {
+      for (const tok of scanDiffTagTokens(slice)) {
+        if (tok.isSelfClosing) {
+          continue;
+        }
+        if (!tok.isClosing) {
+          stack.push({
+            tagName: tok.tagName,
+            openTag: slice.slice(tok.start, tok.end),
+          });
+        } else {
+          const matchIdx = stack.map((e) => e.tagName).lastIndexOf(tok.tagName);
+          if (matchIdx !== -1) {
+            stack.splice(matchIdx);
+          }
+        }
+      }
+    };
+
+    while (cursor < input.length) {
+      preOpenRe.lastIndex = cursor;
+      const m = preOpenRe.exec(input);
+      if (!m) {
+        out.push(input.slice(cursor));
+        break;
+      }
+
+      const preStart = m.index;
+      const preTagEnd = findOpeningTagEnd(input, preStart);
+      if (preTagEnd === -1) {
+        out.push(input.slice(cursor));
+        break;
+      }
+
+      // Skip self-closing <pre />
+      let k = preTagEnd - 1;
+      while (k > preStart && /\s/.test(input[k])) {
+        k--;
+      }
+      if (input[k] === "/") {
+        const chunk = input.slice(cursor, preTagEnd + 1);
+        applyDiffTokensToStack(chunk, outerStack);
+        out.push(chunk);
+        cursor = preTagEnd + 1;
+        continue;
+      }
+
+      const preCloseEnd = findClosing(input, preStart, "pre");
+      if (preCloseEnd === -1) {
+        out.push(input.slice(cursor));
+        break;
+      }
+
+      const preCloseStart = input.lastIndexOf("</", preCloseEnd - 1);
+      if (preCloseStart <= preTagEnd) {
+        const chunk = input.slice(cursor, preCloseEnd);
+        applyDiffTokensToStack(chunk, outerStack);
+        out.push(chunk);
+        cursor = preCloseEnd;
+        continue;
+      }
+
+      const preGap = input.slice(cursor, preStart);
+      applyDiffTokensToStack(preGap, outerStack);
+
+      const openPreTag = input.slice(preStart, preTagEnd + 1);
+      const closePreTag = input.slice(preCloseStart, preCloseEnd);
+      const rawInner = input
+        .slice(preTagEnd + 1, preCloseStart)
+        .replace(/<(ins|del)\b[^>]*><\/\1>/gi, "");
+
+      // Check whether inner closes an outer diff tag or leaves diff tags open at </pre>
+      let innerEffective = rawInner;
+      let hasStrayCloseFromOuter = false;
+      const innerCheckStack: Array<"ins" | "del"> = [];
+      for (const tok of scanDiffTagTokens(rawInner)) {
+        if (tok.isSelfClosing) {
+          continue;
+        }
+        if (!tok.isClosing) {
+          innerCheckStack.push(tok.tagName);
+        } else if (
+          innerCheckStack.length > 0 &&
+          innerCheckStack[innerCheckStack.length - 1] === tok.tagName
+        ) {
+          innerCheckStack.pop();
+        } else if (innerCheckStack.includes(tok.tagName)) {
+          while (innerCheckStack.length > 0) {
+            if (innerCheckStack.pop() === tok.tagName) {
+              break;
+            }
+          }
+        } else {
+          hasStrayCloseFromOuter = true;
+        }
+      }
+
+      out.push(preGap);
+
+      if (hasStrayCloseFromOuter && outerStack.length > 0) {
+        // Split outer diff tag before <pre> and reopen inside <pre>
+        for (let s = outerStack.length - 1; s >= 0; s--) {
+          out.push(`</${outerStack[s].tagName}>`);
+        }
+        innerEffective =
+          outerStack.map((e) => e.openTag).join("") + rawInner;
+        outerStack.length = 0;
+      }
+
+      // Determine unclosed diff tags inside innerEffective that leave </pre>
+      const leakedFromPre: Array<{ tagName: "ins" | "del"; openTag: string }> = [];
+      applyDiffTokensToStack(innerEffective, leakedFromPre);
+
+      const balancedInner = balanceDiffTags(innerEffective);
+      const token = `__PRE_CLEANUP_${preBlocks.length}_TOKEN__`;
+      preBlocks.push(`${openPreTag}${balancedInner}${closePreTag}`);
+      out.push(token);
+
+      // Reopen tags that crossed out of </pre> only if a matching stray close exists after </pre>
+      if (leakedFromPre.length > 0) {
+        const tail = input.slice(preCloseEnd);
+        const tailTokens = scanDiffTagTokens(tail);
+        const tailDepth: Record<"ins" | "del", number> = { ins: 0, del: 0 };
+        let hasStrayInsClose = false;
+        let hasStrayDelClose = false;
+        for (const tt of tailTokens) {
+          if (tt.isSelfClosing) {
+            continue;
+          }
+          if (!tt.isClosing) {
+            tailDepth[tt.tagName]++;
+          } else if (tailDepth[tt.tagName] > 0) {
+            tailDepth[tt.tagName]--;
+          } else if (tt.tagName === "ins") {
+            hasStrayInsClose = true;
+          } else {
+            hasStrayDelClose = true;
+          }
+          if (hasStrayInsClose && hasStrayDelClose) {
+            break;
+          }
+        }
+        for (const entry of leakedFromPre) {
+          if (
+            (entry.tagName === "ins" && hasStrayInsClose) ||
+            (entry.tagName === "del" && hasStrayDelClose)
+          ) {
+            out.push(entry.openTag);
+            outerStack.push(entry);
+          }
+        }
+      }
+
+      cursor = preCloseEnd;
+    }
+
+    return out.join("");
+  };
+
+  const maskedHtml = maskPreBlocks(html);
 
   // Fix cases like <section></del></ins> which happen if htmldiff gets confused by fragments
   let result = maskedHtml.replace(/<section>\s*<\/del>\s*<\/ins>/gi, "<section>");
@@ -3802,6 +4050,64 @@ export function repairHtmldiffSupBug(html: string): string {
     return html;
   }
 
+  // Incremental O(N) tracker for <sup> depth ignoring comments, attributes, and tags like <support>.
+  let supScanPos = 0;
+  let supDepth = 0;
+  const advanceSupDepthTo = (targetPos: number) => {
+    while (supScanPos < targetPos) {
+      if (html[supScanPos] !== "<") {
+        const nextLt = html.indexOf("<", supScanPos + 1);
+        if (nextLt === -1 || nextLt >= targetPos) {
+          supScanPos = targetPos;
+          break;
+        }
+        supScanPos = nextLt;
+        continue;
+      }
+      if (html.startsWith("<!--", supScanPos)) {
+        const commentEnd = html.indexOf("-->", supScanPos + 4);
+        if (commentEnd === -1 || commentEnd + 3 > targetPos) {
+          supScanPos = targetPos;
+          break;
+        }
+        supScanPos = commentEnd + 3;
+        continue;
+      }
+      const isClose = html[supScanPos + 1] === "/";
+      const nameStart = isClose ? supScanPos + 2 : supScanPos + 1;
+      const isSupTag =
+        nameStart + 3 <= html.length &&
+        lower.slice(nameStart, nameStart + 3) === "sup" &&
+        (!html[nameStart + 3] || /[\s/>]/.test(html[nameStart + 3]));
+
+      if (/[a-zA-Z!/]/.test(html[supScanPos + 1] || "")) {
+        const tagEnd = findOpeningTagEnd(html, supScanPos + 1);
+        if (tagEnd === -1 || tagEnd + 1 > targetPos) {
+          supScanPos = targetPos;
+          break;
+        }
+        if (isSupTag) {
+          if (isClose) {
+            if (supDepth > 0) {
+              supDepth--;
+            }
+          } else {
+            let k = tagEnd - 1;
+            while (k > nameStart + 2 && /\s/.test(html[k])) {
+              k--;
+            }
+            if (html[k] !== "/") {
+              supDepth++;
+            }
+          }
+        }
+        supScanPos = tagEnd + 1;
+        continue;
+      }
+      supScanPos++;
+    }
+  };
+
   const parts: string[] = [];
   let cursor = 0;
   const len = html.length;
@@ -3821,12 +4127,20 @@ export function repairHtmldiffSupBug(html: string): string {
       break;
     }
 
-    // Scan tokens between innerStart and supCloseIdx:
-    // Must contain no <sup\b and at most one </ins>
-    const candidateInnerLower = lower.slice(innerStart, supCloseIdx);
-    const hasNestedSup = /<sup\b/.test(candidateInnerLower);
-    const closeInsMatches = candidateInnerLower.match(/<\/ins>/g);
-    const closeInsCount = closeInsMatches ? closeInsMatches.length : 0;
+    const inner = html.slice(innerStart, supCloseIdx);
+    const hasNestedSup = /<sup(?=[\s/>]|$)/i.test(inner);
+    const innerDiffTokens = scanDiffTagTokens(inner);
+    let openInsCount = 0;
+    let closeInsCount = 0;
+    for (const tok of innerDiffTokens) {
+      if (tok.tagName === "ins" && !tok.isSelfClosing) {
+        if (tok.isClosing) {
+          closeInsCount++;
+        } else {
+          openInsCount++;
+        }
+      }
+    }
 
     if (hasNestedSup || closeInsCount > 1) {
       parts.push(html.slice(cursor, innerStart));
@@ -3834,11 +4148,8 @@ export function repairHtmldiffSupBug(html: string): string {
       continue;
     }
 
-    const inner = html.slice(innerStart, supCloseIdx);
-    const prefix = lower.slice(0, idx);
-    const hasOpenSup = prefix.lastIndexOf("<sup") > prefix.lastIndexOf("</sup");
-    const openInsMatches = candidateInnerLower.match(/<ins\b/g);
-    const openInsCount = openInsMatches ? openInsMatches.length : 0;
+    advanceSupDepthTo(idx);
+    const hasOpenSup = supDepth > 0;
     const isOuterInsAlreadyClosed = closeInsCount > openInsCount;
 
     parts.push(html.slice(cursor, idx));
@@ -3846,12 +4157,35 @@ export function repairHtmldiffSupBug(html: string): string {
       if (isOuterInsAlreadyClosed) {
         // Outer <ins class="mod"> is already closed before </sup>; preserve valid nesting
         parts.push(html.slice(idx, supCloseIdx + 6));
-      } else if (/\bdiffmod\b|<del\b/i.test(inner)) {
-        parts.push(`<ins class="mod">${inner}</ins></sup>`);
       } else if (openInsCount > 0 && openInsCount === closeInsCount) {
-        parts.push(`${inner}</sup>`);
+        // Check if inner <ins>...</ins> spans already cover all visible non-tag text
+        let outsideIns = "";
+        let insPos = 0;
+        let depth = 0;
+        for (const tok of innerDiffTokens) {
+          if (tok.tagName === "ins" && !tok.isSelfClosing) {
+            if (!tok.isClosing) {
+              if (depth === 0) {
+                outsideIns += inner.slice(insPos, tok.start);
+              }
+              depth++;
+            } else if (depth > 0) {
+              depth--;
+              if (depth === 0) {
+                insPos = tok.end;
+              }
+            }
+          }
+        }
+        outsideIns += inner.slice(insPos);
+        if (stripHtmlTags(outsideIns).trim() === "") {
+          parts.push(`${inner}</sup>`);
+        } else {
+          parts.push(`<ins class="mod">${inner}</ins></sup>`);
+        }
       } else {
-        parts.push(html.slice(idx, supCloseIdx + 6));
+        // Outer <ins class="mod"> was left unclosed before </sup>
+        parts.push(`<ins class="mod">${inner}</ins></sup>`);
       }
     } else if (isOuterInsAlreadyClosed) {
       // Outer <ins class="mod"> is already closed and </sup> has no matching <sup>
@@ -3860,6 +4194,7 @@ export function repairHtmldiffSupBug(html: string): string {
       parts.push(`<ins class="mod">${inner}</ins>`);
     }
     cursor = supCloseIdx + 6;
+    advanceSupDepthTo(cursor);
   }
 
   return parts.join("");
@@ -4427,7 +4762,18 @@ export function fixInvalidNesting(html: string): string {
           .trim() === "";
 
       parts.push(gap);
-      if (allIns && !allDel) {
+      const isListItem = tagName.toLowerCase() === "li";
+      if (isListItem && (allIns || allDel) && !(allIns && allDel)) {
+        // Never wrap <li> in <ins>/<li> or <del>/<li> (invalid HTML; breaks li + li).
+        // Keep ghost-item markers on <li> and keep balanced diff tags inside <li>.
+        const markerAttr = allIns
+          ? 'data-all-inserted="true"'
+          : 'data-all-deleted="true"';
+        const nextOpenTag = openTag.includes(markerAttr)
+          ? openTag
+          : openTag.replace(/>$/, ` ${markerAttr}>`);
+        parts.push(`${nextOpenTag}${balancedContent}${closeTag}`);
+      } else if (allIns && !allDel) {
         const inner = balancedContent.replace(
           /<ins\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/ins>/gi,
           "$1",
@@ -4838,19 +5184,21 @@ export function hasUnrestoredPipelineTokens(
  * are strictly balanced in LIFO order with no unclosed or stray closing diff tags.
  */
 export function areDiffTagsBalanced(html: string): boolean {
+  if (!/<(?:\/)?(?:ins|del)\b/i.test(html)) {
+    return true;
+  }
   const stack: string[] = [];
-  const tagRegex = /<(\/)?(ins|del)\b[^>]*>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = tagRegex.exec(html)) !== null) {
-    const isClosing = m[1] === "/";
-    const tagName = m[2].toLowerCase();
-    if (isClosing) {
-      if (stack.length === 0 || stack[stack.length - 1] !== tagName) {
+  for (const tok of scanDiffTagTokens(html)) {
+    if (tok.isSelfClosing) {
+      continue;
+    }
+    if (tok.isClosing) {
+      if (stack.length === 0 || stack[stack.length - 1] !== tok.tagName) {
         return false;
       }
       stack.pop();
-    } else if (!m[0].endsWith("/>")) {
-      stack.push(tagName);
+    } else {
+      stack.push(tok.tagName);
     }
   }
   return stack.length === 0;

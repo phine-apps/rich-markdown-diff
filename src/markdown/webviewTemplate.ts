@@ -141,7 +141,7 @@ export function getWebviewContent(
   );
   const blameScript = `
         // --- Blame Tooltip Logic ---
-        const tooltip = document.getElementById('blame-tooltip');
+        const tooltip = document.querySelector('body > #blame-tooltip');
         let tooltipTimeout;
         let hoverTimeout;
 
@@ -164,7 +164,7 @@ export function getWebviewContent(
                     return;
                 }
 
-                const pane = el.closest('#left-pane') ? 'original' : 'modified';
+                const pane = getContainingPane(el) === leftPane ? 'original' : 'modified';
                 const info = blameInfo[pane]?.lines?.[parseInt(line, 10) + 1]; // porcelain is 1-indexed
 
                 if (info) {
@@ -1243,17 +1243,29 @@ export function getWebviewContent(
         body:not(.inline-mode) #left-pane  li[data-all-inserted],
         body:not(.inline-mode) #right-pane li[data-all-deleted]  { display: none !important; }
 
-        /* Ensure block insertions/deletions in lists have visible background colors */
+        /* Ensure block insertions/deletions in lists have single, clean highlight colors without nested underline/double tint */
         li[data-all-inserted] {
-            background-color: rgba(34, 197, 94, 0.25) !important;
-            width: fit-content;
+            background-color: rgba(74, 222, 128, 0.2) !important;
+            border-radius: 4px;
             max-width: 100%;
         }
         li[data-all-deleted] {
             background-color: rgba(248, 113, 113, 0.2) !important;
-            text-decoration: line-through;
-            width: fit-content;
+            border-radius: 4px;
             max-width: 100%;
+        }
+        #right-pane li[data-all-inserted] ins,
+        li[data-all-inserted] :is(ins, ins.diffins, ins.diffmod) {
+            background-color: transparent !important;
+            border-bottom: none !important;
+            text-decoration: none !important;
+        }
+        #left-pane li[data-all-deleted] del,
+        #right-pane li[data-all-deleted] del,
+        li[data-all-deleted] :is(del, del.diffdel, del.diffmod) {
+            background-color: transparent !important;
+            border-bottom: none !important;
+            text-decoration: none !important;
         }
 
         /* Folded Region Styles */
@@ -2300,8 +2312,12 @@ export function getWebviewContent(
             ${safeInsertedColor ? `--custom-ins-bg: ${safeInsertedColor};` : ""}
             ${safeDeletedColor ? `--custom-del-bg: ${safeDeletedColor};` : ""}
         }
-        ${safeInsertedColor ? `ins.diffins, ins.diffmod, .diff-col-ins { background-color: var(--custom-ins-bg) !important; }` : ""}
-        ${safeDeletedColor ? `del.diffdel, del.diffmod, .diff-col-del { background-color: var(--custom-del-bg) !important; }` : ""}
+        ${safeInsertedColor ? `ins.diffins, ins.diffmod, .diff-col-ins { background-color: var(--custom-ins-bg) !important; }
+        li[data-all-inserted] { background-color: var(--custom-ins-bg) !important; }
+        #right-pane li[data-all-inserted] ins { background-color: transparent !important; }` : ""}
+        ${safeDeletedColor ? `del.diffdel, del.diffmod, .diff-col-del { background-color: var(--custom-del-bg) !important; }
+        li[data-all-deleted] { background-color: var(--custom-del-bg) !important; }
+        #left-pane li[data-all-deleted] del, #right-pane li[data-all-deleted] del { background-color: transparent !important; }` : ""}
     </style>
 </head>
 <body class="VRT_LAYOUT_CLASS ${defaultViewMode === "inline" ? "inline-mode" : ""} ${marpCss ? "marp-mode" : ""} ${showGutterMarkers ? "show-gutter-markers" : ""} ${showGitBlame ? "show-git-blame" : ""}">
@@ -2356,15 +2372,21 @@ export function getWebviewContent(
             return true;
         };
 
-        const leftPane = document.getElementById('left-pane');
-        const rightPane = document.getElementById('right-pane');
-        const leftContent = document.getElementById('left-content');
-        const rightContent = document.getElementById('right-content');
-        const leftRuler = document.getElementById('left-overview-ruler');
-        const rightRuler = document.getElementById('right-overview-ruler');
-        const leftBreadcrumbs = document.getElementById('left-breadcrumbs');
-        const rightBreadcrumbs = document.getElementById('right-breadcrumbs');
-        const statusMsg = document.getElementById('status-msg');
+        const leftPane = document.querySelector('body > .container > #left-pane');
+        const rightPane = document.querySelector('body > .container > #right-pane');
+        const leftContent = leftPane ? leftPane.querySelector(':scope > .pane-content') : null;
+        const rightContent = rightPane ? rightPane.querySelector(':scope > .pane-content') : null;
+        const leftRuler = document.querySelector('body > #left-overview-ruler');
+        const rightRuler = document.querySelector('body > #right-overview-ruler');
+        const leftBreadcrumbs = leftPane ? leftPane.querySelector(':scope > .breadcrumbs-bar') : null;
+        const rightBreadcrumbs = rightPane ? rightPane.querySelector(':scope > .breadcrumbs-bar') : null;
+        const statusMsg = document.querySelector('body > .toolbar > #status-msg');
+        const getContainingPane = (el) => {
+            if (!el) return null;
+            if (leftPane && leftPane.contains(el)) return leftPane;
+            if (rightPane && rightPane.contains(el)) return rightPane;
+            return null;
+        };
 
         // --- Obsidian Handlers ---
         window.handleTagClick = (e, tag) => {
@@ -3629,10 +3651,11 @@ export function getWebviewContent(
                 allDirectContents.forEach(c => c.classList.remove('active'));
 
                 const isInlineMode = document.body.classList.contains('inline-mode');
+                const ownerPane = getContainingPane(container);
                 const contents = allDirectContents.filter(el => {
                     if (!isInlineMode) {
-                        if (container.closest('#left-pane') && el.closest('ins')) return false;
-                        if (container.closest('#right-pane') && el.closest('del')) return false;
+                        if (ownerPane === leftPane && el.closest('ins')) return false;
+                        if (ownerPane === rightPane && el.closest('del')) return false;
                     }
                     return true;
                 });
@@ -3984,8 +4007,8 @@ export function getWebviewContent(
             if (!section || !section.isConnected) return false;
             if (section.classList.contains('footnotes')) return false;
             if (!isInline && pane) {
-                if (pane.id === 'left-pane' && section.closest('ins')) return false;
-                if (pane.id === 'right-pane' && section.closest('del')) return false;
+                if (pane === leftPane && section.closest('ins')) return false;
+                if (pane === rightPane && section.closest('del')) return false;
             }
             if (section.closest('.ghost-hidden, .folded-region-item')) return false;
             const style = window.getComputedStyle(section);
@@ -4225,13 +4248,13 @@ export function getWebviewContent(
             }
 
             const target = e.target;
-            const pane = target.closest('.pane');
+            const pane = getContainingPane(target);
             if (!pane) return;
 
             lastQuickEditStart = null;
             BlockEditor.close();
 
-            let side = pane.id === 'left-pane' ? 'original' : 'modified';
+            let side = pane === leftPane ? 'original' : 'modified';
 
             // Find closest element with data-line
             const lineEl = target.closest('[data-line]');
@@ -4261,7 +4284,7 @@ export function getWebviewContent(
                 e.preventDefault();
                 const page = wikilinkEl.getAttribute('data-page');
                 if (page) {
-                    const side = wikilinkEl.closest('#left-pane') ? 'original' : 'modified';
+                    const side = getContainingPane(wikilinkEl) === leftPane ? 'original' : 'modified';
                     vscode.postMessage({ command: 'openSource', side: side, page: page });
                     return;
                 }
@@ -4299,8 +4322,8 @@ export function getWebviewContent(
                 return;
             }
 
-            const pane = e.target.closest('.pane');
-            if (!pane || pane.id !== 'right-pane') {
+            const pane = getContainingPane(e.target);
+            if (!pane || pane !== rightPane) {
                 return;
             }
 
@@ -4412,7 +4435,7 @@ export function getWebviewContent(
             const href = anchor.getAttribute('href');
             if (!href) return;
 
-            const pane = anchor.closest('.pane');
+            const pane = getContainingPane(anchor);
             if (href.startsWith('#')) {
                 if (pane) {
                     const jumped = jumpToPaneAnchor(pane, href.substring(1));
@@ -4437,7 +4460,7 @@ export function getWebviewContent(
 
             e.preventDefault();
             e.stopPropagation();
-            const side = pane && pane.id === 'left-pane' ? 'original' : 'modified';
+            const side = pane === leftPane ? 'original' : 'modified';
             vscode.postMessage({
                 command: 'openLink',
                 href,
@@ -4745,6 +4768,9 @@ export function getWebviewContent(
         // Listen for standard shortcut commands from Extension
         window.addEventListener('message', event => {
             const message = event.data;
+            if (!message || typeof message !== 'object' || typeof message.command !== 'string') {
+                return;
+            }
             switch (message.command) {
                 case 'toggleInline':
                     toggleInline();
@@ -4761,24 +4787,28 @@ export function getWebviewContent(
                 case 'toggleCaret':
                     // Optional: could implement caret syncing or other features
                     break;
-                case 'syncScroll':
-                    hasUserInteracted = true;
+                case 'syncScroll': {
                     const ratio = message.ratio;
-                  if (ratio !== undefined) {
-                        const leftTarget = ratio * (leftPane.scrollHeight - leftPane.clientHeight);
-                        const rightTarget = ratio * (rightPane.scrollHeight - rightPane.clientHeight);
+                    if (typeof ratio === 'number' && Number.isFinite(ratio) && leftPane && rightPane) {
+                        hasUserInteracted = true;
+                        const clampedRatio = Math.max(0, Math.min(1, ratio));
+                        const leftTarget = clampedRatio * Math.max(0, leftPane.scrollHeight - leftPane.clientHeight);
+                        const rightTarget = clampedRatio * Math.max(0, rightPane.scrollHeight - rightPane.clientHeight);
                         leftPane.scrollTop = leftTarget;
                         rightPane.scrollTop = rightTarget;
-                    markMirroredScroll(leftPane);
-                    markMirroredScroll(rightPane);
+                        markMirroredScroll(leftPane);
+                        markMirroredScroll(rightPane);
                     }
                     break;
+                }
                 case 'receiveBlockSource':
-                    BlockEditor.onSourceReceived(message.content, message.requestId);
+                    if (typeof message.content === 'string') {
+                        BlockEditor.onSourceReceived(message.content, message.requestId, message.documentVersion);
+                    }
                     break;
                 case 'quickEditDisabled':
                     BlockEditor.close();
-                    statusMsg.textContent = '';
+                    if (statusMsg) statusMsg.textContent = '';
                     break;
             }
         });
@@ -4792,7 +4822,7 @@ export function getWebviewContent(
             start(el, lineStart, lineEnd) {
                 this.close();
                 const requestId = this.nextRequestId++;
-                this.activeInfo = { el, lineStart, lineEnd, requestId };
+                this.activeInfo = { el, lineStart, lineEnd, requestId, documentVersion: undefined };
                 vscode.postMessage({
                     command: 'requestBlockSource',
                     requestId,
@@ -4802,13 +4832,16 @@ export function getWebviewContent(
                 statusMsg.textContent = t("Loading source...");
             },
 
-            onSourceReceived(content, requestId) {
+            onSourceReceived(content, requestId, documentVersion) {
                 if (!this.activeInfo) return;
                 if (
                     requestId !== undefined &&
                     requestId !== this.activeInfo.requestId
                 ) {
                     return;
+                }
+                if (typeof documentVersion === 'number' && Number.isInteger(documentVersion)) {
+                    this.activeInfo.documentVersion = documentVersion;
                 }
                 statusMsg.textContent = '';
                 this.showOverlay(content);
@@ -4820,7 +4853,7 @@ export function getWebviewContent(
                     this.activeOverlay.remove();
                     this.activeOverlay = null;
                 }
-                const { el, lineStart, lineEnd } = this.activeInfo;
+                const { el, lineStart, lineEnd, documentVersion } = this.activeInfo;
                 const rect = el.getBoundingClientRect();
                 const contentRect = rightContent.getBoundingClientRect();
 
@@ -4868,12 +4901,16 @@ export function getWebviewContent(
                 saveBtn.className = 'block-editor-btn block-editor-save';
                 saveBtn.textContent = t("Save");
                 saveBtn.onclick = () => {
-                    vscode.postMessage({
+                    const payload = {
                         command: 'applyEdit',
                         lineStart,
                         lineEnd,
                         newContent: textarea.value
-                    });
+                    };
+                    if (typeof documentVersion === 'number' && Number.isInteger(documentVersion)) {
+                        payload.documentVersion = documentVersion;
+                    }
+                    vscode.postMessage(payload);
                     this.close();
                     statusMsg.textContent = t("Saving...");
                 };
