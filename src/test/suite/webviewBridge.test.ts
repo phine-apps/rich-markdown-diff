@@ -202,6 +202,13 @@ describe("Webview Bridge Integration Tests", () => {
             { command: "receiveBlockSource", content: "Line 1", documentVersion: expectedVersion, requestId: 42 },
         ]);
 
+        // Clamped lineEnd exceeding document.lineCount must not append an extra trailing newline
+        postedMessages.length = 0;
+        await listener!({ command: "requestBlockSource", requestId: 43, lineStart: 1, lineEnd: 10 });
+        assert.deepStrictEqual(postedMessages, [
+            { command: "receiveBlockSource", content: "Line 2\nLine 3", documentVersion: expectedVersion, requestId: 43 },
+        ]);
+
         // Stale documentVersion must be rejected without modifying the document
         postedMessages.length = 0;
         await listener!({

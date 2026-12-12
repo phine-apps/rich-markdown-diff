@@ -937,9 +937,10 @@ export function attachDiffWebviewMessageHandler(
       }
       try {
         const document = await vscode.workspace.openTextDocument(uri);
+        const clampedEnd = Math.min(end, document.lineCount);
         let content = "";
-        for (let i = start; i < end && i < document.lineCount; i++) {
-          content += document.lineAt(i).text + (i < end - 1 ? "\n" : "");
+        for (let i = start; i < clampedEnd; i++) {
+          content += document.lineAt(i).text + (i < clampedEnd - 1 ? "\n" : "");
         }
         const response: {
           command: "receiveBlockSource";

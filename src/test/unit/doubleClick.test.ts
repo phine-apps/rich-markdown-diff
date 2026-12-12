@@ -118,4 +118,21 @@ describe("Double Click Navigation", () => {
       "Double-click handler should map <del> blocks in Inline mode to original side",
     );
   });
+
+  it("displays 1-indexed line numbers in Quick Edit hover badge via data-line-display", () => {
+    const html = getWebviewContent('<p data-line="0">first line</p>', "", "", "", "");
+    assert.ok(
+      html.includes('content: "✎ Line " attr(data-line-display);'),
+      "Hover badge CSS should read 1-indexed data-line-display attribute",
+    );
+    assert.strictEqual(
+      html.includes('content: "✎ Line " attr(data-line);'),
+      false,
+      "Hover badge CSS must not display raw 0-indexed data-line attribute",
+    );
+    assert.ok(
+      html.includes("el.setAttribute('data-line-display', String(parsedLine + 1));"),
+      "showBlame should populate data-line-display with 1-indexed line number",
+    );
+  });
 });

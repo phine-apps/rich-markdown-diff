@@ -182,4 +182,37 @@ graph TD
       `Expected href="#Section", got: ${sameFileAnchor}`,
     );
   });
+
+  it("should display alias text while preserving data-page for Obsidian note embeds ![[Note|Alias]]", () => {
+    const { html } = provider.computeDiff(
+      "![[My Note|Custom Label]]",
+      "![[My Note|Custom Label]]",
+    );
+    assert.ok(
+      html.includes('data-page="My Note"'),
+      `Expected data-page="My Note", got: ${html}`,
+    );
+    assert.ok(
+      html.includes('<span class="obsidian-embed-link">Custom Label</span>'),
+      `Expected alias label inside .obsidian-embed-link, got: ${html}`,
+    );
+
+    const { html: escapedHtml } = provider.computeDiff(
+      "![[My Note|<tag>]]",
+      "![[My Note|<tag>]]",
+    );
+    assert.ok(
+      escapedHtml.includes('<span class="obsidian-embed-link">&lt;tag&gt;</span>'),
+      `Expected escaped alias text, got: ${escapedHtml}`,
+    );
+
+    const { html: emptyAliasHtml } = provider.computeDiff(
+      "![[My Note|]]",
+      "![[My Note|]]",
+    );
+    assert.ok(
+      emptyAliasHtml.includes('<span class="obsidian-embed-link">My Note</span>'),
+      `Expected fallback to pageName when alias is empty, got: ${emptyAliasHtml}`,
+    );
+  });
 });

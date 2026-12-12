@@ -133,7 +133,7 @@ function obsidianPlugin(md: MarkdownIt, _options: ObsidianOptions = {}) {
             ["class", "obsidian-embed"],
             ["data-page", pageName]
         ];
-        token.content = pageName;
+        token.content = alias || pageName;
       }
     }
 
@@ -154,8 +154,10 @@ function obsidianPlugin(md: MarkdownIt, _options: ObsidianOptions = {}) {
   md.renderer.rules.obsidian_embed = (tokens, idx) => {
     const token = tokens[idx];
     const pageName = token.attrGet("data-page") || "";
+    const displayText = token.content || pageName;
     const escapedPageName = md.utils.escapeHtml(pageName);
-    return `<span class="obsidian-embed" data-page="${escapedPageName}"><span class="obsidian-embed-icon">📄</span><span class="obsidian-embed-link">${escapedPageName}</span></span>`;
+    const escapedDisplayText = md.utils.escapeHtml(displayText);
+    return `<span class="obsidian-embed" data-page="${escapedPageName}"><span class="obsidian-embed-icon">📄</span><span class="obsidian-embed-link">${escapedDisplayText}</span></span>`;
   };
 }
 

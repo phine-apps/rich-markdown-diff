@@ -305,4 +305,32 @@ theme: gaia
       `scaleSlides() must run for both inline and split view transitions: ${body}`,
     );
   });
+
+  it("should preserve options.newLineOffset when rendering Marp slides", () => {
+    const oldM = `---
+marp: true
+---
+# Slide 1
+Old body`;
+    const newM = `---
+marp: true
+---
+# Slide 1
+New body`;
+
+    const base = provider.computeDiff(oldM, newM);
+    const shifted = provider.computeDiff(oldM, newM, undefined, undefined, {
+      newLineOffset: 10,
+    });
+
+    const baseLineMatch = base.html.match(/<h1[^>]*\bdata-line="(\d+)"/);
+    const shiftedLineMatch = shifted.html.match(/<h1[^>]*\bdata-line="(\d+)"/);
+    assert.ok(baseLineMatch, `Expected data-line on Marp heading: ${base.html}`);
+    assert.ok(shiftedLineMatch, `Expected data-line on shifted Marp heading: ${shifted.html}`);
+    assert.strictEqual(
+      Number.parseInt(shiftedLineMatch![1], 10),
+      Number.parseInt(baseLineMatch![1], 10) + 10,
+      "Marp rendering must apply options.newLineOffset to data-line",
+    );
+  });
 });
