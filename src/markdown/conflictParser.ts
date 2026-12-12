@@ -208,12 +208,17 @@ export function getConflictResolverShellHtml(
 export function renderConflictBlocks(
   blocks: DocBlock[],
   diffProvider: MarkdownDiffProvider = new MarkdownDiffProvider(),
+  imageResolver?: (src: string) => string,
 ): string {
   let bodyContent = "";
 
   for (const block of blocks) {
     if (block.type === "common") {
-      const { html } = diffProvider.computeDiff(block.text, block.text);
+      const { html } = diffProvider.computeDiff(
+        block.text,
+        block.text,
+        imageResolver,
+      );
       bodyContent += `<div class="common-block">${html}</div>`;
     } else {
       const safeMineLabel = escapeHtml(block.mineLabel || "Current (Mine)");
@@ -221,9 +226,21 @@ export function renderConflictBlocks(
       const safeBlockId = escapeHtml(block.id);
 
       // Compute Mine vs Theirs diff to show highlighted changes
-      const { html: mineVsTheirsHtml } = diffProvider.computeDiff(block.mine, block.theirs);
-      const { html: mineHtml } = diffProvider.computeDiff(block.mine, block.mine);
-      const { html: theirsHtml } = diffProvider.computeDiff(block.theirs, block.theirs);
+      const { html: mineVsTheirsHtml } = diffProvider.computeDiff(
+        block.mine,
+        block.theirs,
+        imageResolver,
+      );
+      const { html: mineHtml } = diffProvider.computeDiff(
+        block.mine,
+        block.mine,
+        imageResolver,
+      );
+      const { html: theirsHtml } = diffProvider.computeDiff(
+        block.theirs,
+        block.theirs,
+        imageResolver,
+      );
 
       bodyContent += `
         <div class="conflict-container" data-conflict-id="${safeBlockId}">

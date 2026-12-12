@@ -9,6 +9,7 @@ import {
   MERMAID_DIFF_PALETTES,
 } from "../../markdown/mermaidDiff";
 import { getWebviewContent } from "../../markdown/webviewTemplate";
+import { MarkdownDiffProvider } from "../../markdownDiff";
 
 describe("Mermaid Semantic Diff", () => {
   it("should parse nodes correctly", () => {
@@ -665,6 +666,26 @@ graph TD
     assert.ok(
       html.includes('.node .label[style*="color"] .nodeLabel p'),
       "Webview themeCSS should allow diff-styled Mermaid nodes to inherit their explicit label color",
+    );
+  });
+
+  it("should render Mermaid fences with uppercase language names or extra info parameters", async () => {
+    const provider = new MarkdownDiffProvider();
+    await provider.waitForReady();
+
+    const upper = "```Mermaid\ngraph TD\n  A --> B\n```";
+    const withMeta = '```mermaid title="Flow"\ngraph TD\n  A --> B\n```';
+
+    const upperResult = provider.computeDiff(upper, upper);
+    assert.ok(
+      upperResult.html.includes('class="mermaid"'),
+      `Uppercase Mermaid fence should render as mermaid div: ${upperResult.html}`,
+    );
+
+    const metaResult = provider.computeDiff(withMeta, withMeta);
+    assert.ok(
+      metaResult.html.includes('class="mermaid"'),
+      `Mermaid fence with extra info parameters should render as mermaid div: ${metaResult.html}`,
     );
   });
 });
