@@ -70,6 +70,19 @@ let activeEditorRepository: GitRepository | undefined;
 let contextUpdateGeneration = 0;
 let lastCanShowRenderedDiff: boolean | undefined;
 let runtimeDiagnosticsChannel: vscode.OutputChannel | undefined;
+let recommendLinkAssistantTimeout: NodeJS.Timeout | undefined;
+
+function affectsDiffConfiguration(e: vscode.ConfigurationChangeEvent): boolean {
+  return (
+    e.affectsConfiguration("rich-markdown-diff.showGutterMarkers") ||
+    e.affectsConfiguration("rich-markdown-diff.showGitBlame") ||
+    e.affectsConfiguration("rich-markdown-diff.lineHoverDelay") ||
+    e.affectsConfiguration("rich-markdown-diff.insertedColor") ||
+    e.affectsConfiguration("rich-markdown-diff.deletedColor") ||
+    e.affectsConfiguration("rich-markdown-diff.defaultViewMode") ||
+    e.affectsConfiguration("rich-markdown-diff.defaultFoldUnchanged")
+  );
+}
 let isWebviewReadyForTesting = false; // Flag for health tests
 
 const markdownExtensions = [
@@ -1454,15 +1467,7 @@ async function bindDiffPanel(
   };
 
   const configSubscription = vscode.workspace.onDidChangeConfiguration((e) => {
-    if (
-      e.affectsConfiguration("rich-markdown-diff.showGutterMarkers") ||
-      e.affectsConfiguration("rich-markdown-diff.showGitBlame") ||
-      e.affectsConfiguration("rich-markdown-diff.lineHoverDelay") ||
-      e.affectsConfiguration("rich-markdown-diff.insertedColor") ||
-      e.affectsConfiguration("rich-markdown-diff.deletedColor") ||
-      e.affectsConfiguration("rich-markdown-diff.defaultViewMode") ||
-      e.affectsConfiguration("rich-markdown-diff.defaultFoldUnchanged")
-    ) {
+    if (affectsDiffConfiguration(e)) {
       lastContentKey = undefined; // Force re-render
       scheduleUpdate("document");
     }
@@ -1597,7 +1602,11 @@ export function activate(context: vscode.ExtensionContext) {
     !vscode.extensions.getExtension(assistantId) &&
     !context.globalState.get(recommendKey)
   ) {
-    setTimeout(() => {
+    if (recommendLinkAssistantTimeout) {
+      clearTimeout(recommendLinkAssistantTimeout);
+    }
+    recommendLinkAssistantTimeout = setTimeout(() => {
+      recommendLinkAssistantTimeout = undefined;
       vscode.window
         .showInformationMessage(
           l10n.t(
@@ -1808,6 +1817,7 @@ export function activate(context: vscode.ExtensionContext) {
       const panelDisposables: {
         message?: vscode.Disposable;
         changeDoc?: vscode.Disposable;
+        config?: vscode.Disposable;
       } = {};
       attachPanelTracking(panel);
       context.subscriptions.push(panel);
@@ -1819,6 +1829,7 @@ export function activate(context: vscode.ExtensionContext) {
         }
         panelDisposables.message?.dispose();
         panelDisposables.changeDoc?.dispose();
+        panelDisposables.config?.dispose();
         disposeSubscription.dispose();
         const idx = context.subscriptions.indexOf(panel);
         if (idx > -1) {
@@ -1862,10 +1873,12 @@ export function activate(context: vscode.ExtensionContext) {
         ),
       );
 
+      let latestDocText = docText;
       const renderClipboardDiff = (currentDocText: string) => {
         if (isDisposed) {
           return;
         }
+        latestDocText = currentDocText;
         const { html: diffHtml, marpCss, marpJs } = diffProvider.computeDiff(
           clipboardText,
           currentDocText,
@@ -1938,6 +1951,17 @@ export function activate(context: vscode.ExtensionContext) {
         if (isDisposed) {
           changeDocDisposable.dispose();
         }
+      }
+
+      const configDisposable = vscode.workspace.onDidChangeConfiguration((e) => {
+        if (isDisposed || !affectsDiffConfiguration(e)) {
+          return;
+        }
+        renderClipboardDiff(latestDocText);
+      });
+      panelDisposables.config = configDisposable;
+      if (isDisposed) {
+        configDisposable.dispose();
       }
 
       const messageDisposable = attachDiffWebviewMessageHandler(
@@ -2517,6 +2541,10 @@ export async function resolveWikilinkUri(
 }
 
 export function deactivate() {
+  if (recommendLinkAssistantTimeout) {
+    clearTimeout(recommendLinkAssistantTimeout);
+    recommendLinkAssistantTimeout = undefined;
+  }
   runtimeDiagnosticsChannel?.dispose();
   runtimeDiagnosticsChannel = undefined;
 }
