@@ -192,36 +192,51 @@ function getMinimalPathForDisplay(
  * @param webview - The webview panel where images will be displayed.
  * @returns A function that takes an image source and returns a resolved URI string.
  */
-function createImageResolver(fileUri: vscode.Uri, webview: vscode.Webview) {
+export function createImageResolver(fileUri: vscode.Uri, webview: vscode.Webview) {
   // Normalize to file-backed URI for resolution
   const baseUri = toFileBackedUri(fileUri);
 
   return (src: string) => {
-    // Check if absolute URL (http, https, data, etc.)
-    if (/^[a-z]+:/i.test(src)) {
+    // Check if absolute or protocol-relative URL (http, https, data, //cdn..., etc.)
+    if (/^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith("//")) {
       return src;
     }
 
     try {
+      // Separate optional query/fragment suffix (e.g. ?v=1 or #gh-dark-mode-only)
+      const suffixIdx = src.search(/[?#]/);
+      const rawPath = suffixIdx >= 0 ? src.slice(0, suffixIdx) : src;
+      const suffix = suffixIdx >= 0 ? src.slice(suffixIdx) : "";
+      if (!rawPath) {
+        return src;
+      }
+
+      let decodedPath = rawPath;
+      try {
+        decodedPath = decodeURIComponent(rawPath);
+      } catch {
+        // Keep rawPath if percent-encoding is malformed
+      }
+
       // Resolve path relative to the document or workspace root for root-relative paths
       let resolvedUri: vscode.Uri;
-      if (src.startsWith("/")) {
+      if (decodedPath.startsWith("/")) {
         const workspaceFolder =
           vscode.workspace.getWorkspaceFolder(baseUri) ??
           vscode.workspace.workspaceFolders?.[0];
-        const fsUri = vscode.Uri.file(src);
+        const fsUri = vscode.Uri.file(decodedPath);
         if (workspaceFolder && !isPathInsideRoot(fsUri, baseUri)) {
           resolvedUri = vscode.Uri.joinPath(
             workspaceFolder.uri,
-            src.replace(/^\/+/, ""),
+            decodedPath.replace(/^\/+/, ""),
           );
         } else {
           resolvedUri = fsUri;
         }
       } else {
-        resolvedUri = vscode.Uri.joinPath(baseUri, "..", src);
+        resolvedUri = vscode.Uri.joinPath(baseUri, "..", decodedPath);
       }
-      return webview.asWebviewUri(resolvedUri).toString();
+      return webview.asWebviewUri(resolvedUri).toString() + suffix;
     } catch (e) {
       console.warn("Failed to resolve image path:", src, e);
       return src;
@@ -229,7 +244,7 @@ function createImageResolver(fileUri: vscode.Uri, webview: vscode.Webview) {
   };
 }
 
-function getWebviewTranslations() {
+export function getWebviewTranslations() {
   return {
     "Markdown Diff": l10n.t("Markdown Diff"),
     Original: l10n.t("Original"),
@@ -245,6 +260,15 @@ function getWebviewTranslations() {
     ),
     "{0} unchanged blocks": l10n.t("{0} unchanged blocks"),
     "Click to expand": l10n.t("Click to expand"),
+    "No headings": l10n.t("No headings"),
+    Top: l10n.t("Top"),
+    "Side-by-Side": l10n.t("Side-by-Side"),
+    Swipe: l10n.t("Swipe"),
+    "Onion Skin": l10n.t("Onion Skin"),
+    "Loading source...": l10n.t("Loading source..."),
+    Cancel: l10n.t("Cancel"),
+    Save: l10n.t("Save"),
+    "Saving...": l10n.t("Saving..."),
   };
 }
 
@@ -1780,12 +1804,21 @@ export function activate(context: vscode.ExtensionContext) {
       panelResourceRoots.set(panel, clipboardResourceRoots);
 
       let isDisposed = false;
-      const panelDisposables: { message?: vscode.Disposable } = {};
+      let refreshTimeout: NodeJS.Timeout | undefined;
+      const panelDisposables: {
+        message?: vscode.Disposable;
+        changeDoc?: vscode.Disposable;
+      } = {};
       attachPanelTracking(panel);
       context.subscriptions.push(panel);
       const disposeSubscription = panel.onDidDispose(() => {
         isDisposed = true;
+        if (refreshTimeout) {
+          clearTimeout(refreshTimeout);
+          refreshTimeout = undefined;
+        }
         panelDisposables.message?.dispose();
+        panelDisposables.changeDoc?.dispose();
         disposeSubscription.dispose();
         const idx = context.subscriptions.indexOf(panel);
         if (idx > -1) {
@@ -1794,13 +1827,6 @@ export function activate(context: vscode.ExtensionContext) {
       });
 
       const resolver = createImageResolver(document.uri, panel.webview);
-      const { html: diffHtml, marpCss, marpJs } = diffProvider.computeDiff(
-        clipboardText,
-        docText,
-        resolver,
-        undefined,
-        { newLineOffset: selectionLineOffset },
-      );
       const katexFontBaseUri = panel.webview.asWebviewUri(
         vscode.Uri.joinPath(context.extensionUri, "media", "katex", "fonts"),
       );
@@ -1836,53 +1862,83 @@ export function activate(context: vscode.ExtensionContext) {
         ),
       );
 
-      const {
-        showGutterMarkers,
-        showGitBlame,
-        lineHoverDelay,
-        insertedColor,
-        deletedColor,
-        defaultViewMode,
-        defaultFoldUnchanged,
-      } = getDiffConfiguration();
+      const renderClipboardDiff = (currentDocText: string) => {
+        if (isDisposed) {
+          return;
+        }
+        const { html: diffHtml, marpCss, marpJs } = diffProvider.computeDiff(
+          clipboardText,
+          currentDocText,
+          resolver,
+          undefined,
+          { newLineOffset: selectionLineOffset },
+        );
+        const {
+          showGutterMarkers,
+          showGitBlame,
+          lineHoverDelay,
+          insertedColor,
+          deletedColor,
+          defaultViewMode,
+          defaultFoldUnchanged,
+        } = getDiffConfiguration();
 
-      const webviewContent = diffProvider.getWebviewContent(
-        diffHtml,
-        katexCssInline,
-        mermaidJsUri.toString(),
-        hljsLightCssUri.toString(),
-        hljsDarkCssUri.toString(),
-        "Clipboard",
-        path.basename(document.fileName),
-        panel.webview.cspSource,
-        getWebviewTranslations(),
-        marpCss,
-        marpJs,
-        undefined,
-        showGutterMarkers,
-        showGitBlame,
-        lineHoverDelay,
-        insertedColor,
-        deletedColor,
-        defaultViewMode,
-        defaultFoldUnchanged,
-      );
+        panel.webview.html = diffProvider.getWebviewContent(
+          diffHtml,
+          katexCssInline,
+          mermaidJsUri.toString(),
+          hljsLightCssUri.toString(),
+          hljsDarkCssUri.toString(),
+          "Clipboard",
+          path.basename(document.fileName),
+          panel.webview.cspSource,
+          getWebviewTranslations(),
+          marpCss,
+          marpJs,
+          undefined,
+          showGutterMarkers,
+          showGitBlame,
+          lineHoverDelay,
+          insertedColor,
+          deletedColor,
+          defaultViewMode,
+          defaultFoldUnchanged,
+        );
+      };
 
-      if (isDisposed) {
-        return;
-      }
-
-      panel.webview.html = webviewContent;
+      renderClipboardDiff(docText);
 
       const clipboardPanelState: DiffPanelState = {
         modifiedUri: document.uri,
         leftLabel: "Clipboard",
         rightLabel: path.basename(document.fileName),
-        watchUris: [],
+        watchUris: hasSelection ? [] : [document.uri],
         modifiedImageBaseUri: document.uri,
         fallbackSourceUri: document.uri,
         disableQuickEdit: hasSelection,
       };
+
+      if (!hasSelection) {
+        const targetUriString = document.uri.toString();
+        const changeDocDisposable = vscode.workspace.onDidChangeTextDocument(
+          (event) => {
+            if (isDisposed || event.document.uri.toString() !== targetUriString) {
+              return;
+            }
+            if (refreshTimeout) {
+              clearTimeout(refreshTimeout);
+            }
+            refreshTimeout = setTimeout(() => {
+              refreshTimeout = undefined;
+              renderClipboardDiff(event.document.getText());
+            }, 300);
+          },
+        );
+        panelDisposables.changeDoc = changeDocDisposable;
+        if (isDisposed) {
+          changeDocDisposable.dispose();
+        }
+      }
 
       const messageDisposable = attachDiffWebviewMessageHandler(
         panel,
@@ -2377,34 +2433,40 @@ export async function resolveWikilinkUri(
   }
 
   const cleanBase = toFileBackedUri(baseUri);
-  // 1. Try relative to the base file directory
-  let targetUri = vscode.Uri.joinPath(cleanBase, "..", targetPage);
-  if (!path.extname(targetPage)) {
-    targetUri = targetUri.with({ path: targetUri.path + ".md" });
-  }
+  const ext = path.extname(targetPage).toLowerCase();
+  // For notes containing dots (e.g. [[2026.12.12]], [[v1.2 Release]], [[Node.js]]),
+  // try the exact target first and fall back to appending `.md`.
+  const candidatePages = !ext
+    ? [`${targetPage}.md`]
+    : ext === ".md"
+      ? [targetPage]
+      : [targetPage, `${targetPage}.md`];
 
-  if (isPathInsideRoot(targetUri, cleanBase)) {
-    try {
-      await vscode.workspace.fs.stat(targetUri);
-      return targetUri;
-    } catch {
-      // Ignore error, file does not exist at relative path
+  // 1. Try relative to the base file directory
+  for (const candidatePage of candidatePages) {
+    const targetUri = vscode.Uri.joinPath(cleanBase, "..", candidatePage);
+    if (isPathInsideRoot(targetUri, cleanBase)) {
+      try {
+        await vscode.workspace.fs.stat(targetUri);
+        return targetUri;
+      } catch {
+        // Ignore error, file does not exist at relative path
+      }
     }
   }
 
   // 2. Try relative to workspace folders
   if (vscode.workspace.workspaceFolders) {
     for (const folder of vscode.workspace.workspaceFolders) {
-      let rootTargetUri = vscode.Uri.joinPath(folder.uri, targetPage);
-      if (!path.extname(targetPage)) {
-        rootTargetUri = rootTargetUri.with({ path: rootTargetUri.path + ".md" });
-      }
-      if (isPathInsideRoot(rootTargetUri, cleanBase)) {
-        try {
-          await vscode.workspace.fs.stat(rootTargetUri);
-          return rootTargetUri;
-        } catch {
-          // Ignore error, file does not exist at workspace root
+      for (const candidatePage of candidatePages) {
+        const rootTargetUri = vscode.Uri.joinPath(folder.uri, candidatePage);
+        if (isPathInsideRoot(rootTargetUri, cleanBase)) {
+          try {
+            await vscode.workspace.fs.stat(rootTargetUri);
+            return rootTargetUri;
+          } catch {
+            // Ignore error, file does not exist at workspace root
+          }
         }
       }
     }
@@ -2419,29 +2481,30 @@ export async function resolveWikilinkUri(
     !targetPage.includes("/") &&
     !targetPage.includes("\\")
   ) {
-    const ext = path.extname(targetPage) ? "" : ".md";
-    const expectedName = `${basename}${ext}`;
-    const escapedBasename = expectedName.replace(/([*?[\]{}])/g, "[$1]");
-    const globPattern = `**/${escapedBasename}`;
-    try {
-      const files = await vscode.workspace.findFiles(
-        globPattern,
-        "**/node_modules/**",
-        5,
-      );
-      const matched = files.find((f) => {
-        const candidateName = path.basename(f.fsPath);
-        const matchesName =
-          candidateName === expectedName ||
-          (process.platform === "win32" &&
-            candidateName.toLowerCase() === expectedName.toLowerCase());
-        return matchesName && isPathInsideRoot(f, cleanBase);
-      });
-      if (matched) {
-        return matched;
+    for (const candidatePage of candidatePages) {
+      const expectedName = path.basename(candidatePage);
+      const escapedBasename = expectedName.replace(/([*?[\]{}])/g, "[$1]");
+      const globPattern = `**/${escapedBasename}`;
+      try {
+        const files = await vscode.workspace.findFiles(
+          globPattern,
+          "**/node_modules/**",
+          5,
+        );
+        const matched = files.find((f) => {
+          const candidateName = path.basename(f.fsPath);
+          const matchesName =
+            candidateName === expectedName ||
+            (process.platform === "win32" &&
+              candidateName.toLowerCase() === expectedName.toLowerCase());
+          return matchesName && isPathInsideRoot(f, cleanBase);
+        });
+        if (matched) {
+          return matched;
+        }
+      } catch (err) {
+        console.error("findFiles failed:", err);
       }
-    } catch (err) {
-      console.error("findFiles failed:", err);
     }
   }
 

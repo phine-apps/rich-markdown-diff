@@ -186,7 +186,12 @@ export function resolveCssUrls(
     const trimmed = typeof src === "string" ? src.trim() : "";
     if (trimmed && !/^(?:data:|https?:|\/\/|#)/i.test(trimmed)) {
       const resolved = imageResolver(trimmed);
-      return `url('${resolved}')`;
+      const escaped = resolved
+        .replace(/\\/g, "\\\\")
+        .replace(/'/g, "\\'")
+        .replace(/\r/g, "\\d ")
+        .replace(/\n/g, "\\a ");
+      return `url('${escaped}')`;
     }
     return match;
   });
