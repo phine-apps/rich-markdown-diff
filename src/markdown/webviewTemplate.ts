@@ -153,12 +153,22 @@ export function getWebviewContent(
             const el = e.currentTarget;
             const line = el.getAttribute('data-line');
             if (line === null) return;
+            const parsedLine = parseInt(line, 10);
 
             clearTimeout(hoverTimeout);
             hoverTimeout = setTimeout(() => {
+                if (!Number.isNaN(parsedLine)) {
+                    el.setAttribute('data-line-display', String(parsedLine + 1));
+                }
                 el.classList.add('hover-focused');
                 const alert = el.closest('.markdown-alert');
-                if (alert) alert.classList.add('hover-focused');
+                if (alert) {
+                    const alertLine = parseInt(alert.getAttribute('data-line'), 10);
+                    if (!Number.isNaN(alertLine)) {
+                        alert.setAttribute('data-line-display', String(alertLine + 1));
+                    }
+                    alert.classList.add('hover-focused');
+                }
 
                 if (!document.body.classList.contains('show-git-blame')) {
                     return;
@@ -1975,7 +1985,7 @@ export function getWebviewContent(
         }
 
         #right-pane [data-line].hover-focused::before {
-            content: "✎ Line " attr(data-line);
+            content: "✎ Line " attr(data-line-display);
             position: absolute;
             top: -18px;
             right: 0;

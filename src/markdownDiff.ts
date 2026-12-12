@@ -295,7 +295,7 @@ export class MarkdownDiffProvider {
 
     const oldLineOffset = useMarp ? 0 : getLineOffset(oldMarkdown, oldMatter.content);
     const newLineOffset = useMarp
-      ? 0
+      ? (options.newLineOffset ?? 0)
       : (options.newLineOffset ?? 0) + getLineOffset(newMarkdown, newMatter.content);
 
     // 1. Render Body Diff
