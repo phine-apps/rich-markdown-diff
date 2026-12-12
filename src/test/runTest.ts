@@ -80,14 +80,19 @@ async function main() {
     // Prevent Electron from running as Node CLI when running inside VS Code / sub-shells
     delete process.env.ELECTRON_RUN_AS_NODE;
 
+    const launchArgs = [
+      `--user-data-dir=${userDataDir}`,
+      `--extensions-dir=${extensionsDir}`,
+    ];
+    if (process.env.CI && process.platform === "linux") {
+      launchArgs.push("--no-sandbox", "--disable-gpu");
+    }
+
     // Download VS Code, unzip it and run the integration test
     await runTests({
       extensionDevelopmentPath,
       extensionTestsPath,
-      launchArgs: [
-        `--user-data-dir=${userDataDir}`,
-        `--extensions-dir=${extensionsDir}`,
-      ],
+      launchArgs,
     });
   } catch {
     console.error("Failed to run tests");
