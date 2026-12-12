@@ -3,16 +3,14 @@
 ## Prerequisites
 
 1. **VS Code Marketplace (MS)**:
+   - You need a Personal Access Token (PAT) from Azure DevOps.
+   - Ensure the publisher `phine-apps` exists and you are a member.
+   - Login: `vsce login phine-apps`
 
-- You need a Personal Access Token (PAT) from Azure DevOps.
-- Ensure the publisher `phine-apps` exists and you are a member.
-- Login: `vsce login phine-apps`
-
-1. **OpenVSX**:
-
-- You need an Access Token from open-vsx.org.
-- Create namespace `phine-apps` if not exists.
-- Login: `npx ovsx login phine-apps`
+2. **OpenVSX**:
+   - You need an Access Token from open-vsx.org.
+   - Create namespace `phine-apps` if not exists.
+   - Login: `npx ovsx login phine-apps`
 
 ## Commands
 
@@ -55,10 +53,10 @@ For GitHub Actions, set the following secrets:
 
 ## Release Checklist
 
-1. Run `pnpm run compile`, `pnpm run test:unit`, and `pnpm test`.
+1. Run `pnpm run compile`, `pnpm run lint`, `pnpm run test:unit`, `pnpm test`, and `pnpm run test:visual:docker`.
 2. Build a local package with `pnpm run package`.
-3. Install the `.vsix` locally and smoke-test SCM, clipboard, and two-file diffs.
+3. Install the `.vsix` locally and smoke-test SCM, clipboard, two-file diffs, Visual Conflict Resolver, and HTML export.
 4. Verify staged-only, unstaged-only, mixed staged/unstaged, untracked, and deleted Markdown SCM entries open the expected comparison level.
 5. Verify the editor title action appears only for meaningful Git-backed Markdown diffs and that the panel remains stable while staging and unstaging.
-6. Update `package.json` and `CHANGELOG.md` for the release version.
+6. Update `package.json` and `CHANGELOG.md` (promoting `[Unreleased]` entries) for the release version.
 7. Push the release tag so `.github/workflows/release.yml` can publish the package.

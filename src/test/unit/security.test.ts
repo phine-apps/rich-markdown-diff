@@ -817,4 +817,33 @@ p { position: sticky; top: 0; }
       "BlockEditor applyEdit payload must forward documentVersion",
     );
   });
+
+  it("filters @import rules in scopeMarpCss in linear time without ReDoS on pathological CSS", () => {
+    const safeImport = '@import "https://fonts.googleapis.com/css2?family=Inter";';
+    const unsafeImport = '@import "https://evil.example/exfil.css";';
+    const pathological =
+      "@import url(" + " ".repeat(5000) + "'https://evil.example/" + "a".repeat(5000) + "');\n" +
+      safeImport + "\n" +
+      unsafeImport + "\n" +
+      "section { color: blue; }";
+
+    const t0 = Date.now();
+    const res = scopeMarpCss(pathological, "#left-pane .marpit");
+    const elapsed = Date.now() - t0;
+
+    assert.ok(
+      elapsed < 200,
+      `scopeMarpCss took ${elapsed}ms on pathological @import payload (expected linear time < 200ms)`,
+    );
+    assert.strictEqual(
+      res.imports.some((r) => r.includes("evil.example")),
+      false,
+      "Untrusted @import rules must be stripped",
+    );
+    assert.strictEqual(
+      res.imports.some((r) => r.includes("fonts.googleapis.com")),
+      true,
+      "Trusted Google Fonts @import should remain allowed",
+    );
+  });
 });
