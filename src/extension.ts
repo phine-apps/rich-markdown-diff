@@ -1065,10 +1065,14 @@ export function attachDiffWebviewMessageHandler(
       if (
         lowerHref.startsWith("http://") ||
         lowerHref.startsWith("https://") ||
-        lowerHref.startsWith("mailto:")
+        lowerHref.startsWith("mailto:") ||
+        /^\/\/[^/\s]/.test(rawHref)
       ) {
+        const externalHref = rawHref.startsWith("//")
+          ? `https:${rawHref}`
+          : rawHref;
         try {
-          await vscode.env.openExternal(vscode.Uri.parse(rawHref, true));
+          await vscode.env.openExternal(vscode.Uri.parse(externalHref, true));
         } catch (error) {
           vscode.window.showErrorMessage(
             l10n.t("Could not open link: {0}", String(error)),

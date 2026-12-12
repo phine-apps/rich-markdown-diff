@@ -2294,7 +2294,11 @@ export function replaceBalancedTags(
 
     // Fallback: also tokenize bare <pre> elements (e.g. from Marp or other renderers
     // that do not use the code-block-wrapper div).
-    if (options.tokenizeCodeBlocks !== false && html.startsWith("<pre", i)) {
+    if (
+      options.tokenizeCodeBlocks !== false &&
+      html.startsWith("<pre", i) &&
+      (i + 4 === html.length || /[\s/>]/.test(html[i + 4]))
+    ) {
       const start = i;
       const end = findClosing(html, i, "pre");
       if (end > -1) {
@@ -2411,7 +2415,11 @@ export function replaceBalancedTags(
     }
 
     // Tables (fallback when list/table container tokenization is disabled)
-    if (options.tokenizeListContainers === false && html.startsWith("<table", i)) {
+    if (
+      options.tokenizeListContainers === false &&
+      html.startsWith("<table", i) &&
+      (i + 6 === html.length || /[\s/>]/.test(html[i + 6]))
+    ) {
       const start = i;
       const end = findClosing(html, i, "table");
       if (end > -1) {

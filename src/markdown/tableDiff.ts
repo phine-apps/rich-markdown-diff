@@ -41,11 +41,18 @@ export function diffTables(
   const oldTable = parseTable(oldTableHtml);
   const newTable = parseTable(newTableHtml);
 
-  // 1. Align Columns by header name when both tables have headers, or by column index
-  // when either table is headerless (preventing body cell loss on one-sided <thead> changes).
+  // 1. Align Columns by header name when both tables have a single header row, or by column index
+  // when either table is headerless or uses a multi-row <thead>.
+  const hasMultiRowThead =
+    oldTable.headerRows.length > 1 || newTable.headerRows.length > 1;
+
   const getMaxCols = (table: ReturnType<typeof parseTable>) =>
     Math.max(
       table.headers.length,
+      table.headerRows.reduce(
+        (m: number, r: { cells: unknown[] }) => Math.max(m, r.cells.length),
+        0,
+      ),
       table.rows.reduce(
         (m: number, r: { cells: unknown[] }) => Math.max(m, r.cells.length),
         0,
@@ -60,7 +67,11 @@ export function diffTables(
   const maxNewCols = getMaxCols(newTable);
 
   let colMapping: { oldIdx: number | null; newIdx: number | null }[];
-  if (oldTable.headers.length === 0 || newTable.headers.length === 0) {
+  if (
+    hasMultiRowThead ||
+    oldTable.headers.length === 0 ||
+    newTable.headers.length === 0
+  ) {
     const totalCols = Math.max(maxOldCols, maxNewCols);
     colMapping = Array.from({ length: totalCols }, (_, idx) => ({
       oldIdx: idx < maxOldCols ? idx : null,
@@ -83,6 +94,9 @@ export function diffTables(
   }
 
   // 2. Align Rows by content similarity or index
+  const headerMapping = hasMultiRowThead
+    ? alignRows(oldTable.headerRows, newTable.headerRows)
+    : [];
   const rowMapping = alignRows(oldTable.rows, newTable.rows);
   const footerMapping = alignRows(oldTable.footerRows, newTable.footerRows);
 
@@ -94,6 +108,7 @@ export function diffTables(
     rowMapping,
     execute,
     footerMapping,
+    headerMapping,
   );
 }
 
@@ -102,6 +117,10 @@ export function diffTables(
  */
 export function parseTable(html: string) {
   const rows: {
+    cells: { html: string; attrs: string; tag: string }[];
+    attrs: string;
+  }[] = [];
+  const headerRows: {
     cells: { html: string; attrs: string; tag: string }[];
     attrs: string;
   }[] = [];
@@ -116,6 +135,17 @@ export function parseTable(html: string) {
     const openTagEnd = findOpeningTagEnd(h, prefixLen);
     if (openTagEnd === -1) {
       return null;
+    }
+    // Handle self-closing cells such as <td /> or <th class="x"/>
+    let selfCloseCheck = openTagEnd - 1;
+    while (selfCloseCheck >= prefixLen && /\s/.test(h[selfCloseCheck])) {
+      selfCloseCheck--;
+    }
+    if (selfCloseCheck >= prefixLen && h[selfCloseCheck] === "/") {
+      return {
+        attrs: h.substring(prefixLen, selfCloseCheck).trimEnd(),
+        content: "",
+      };
     }
     const closeTagStart = h.lastIndexOf("<");
     if (closeTagStart <= openTagEnd) {
@@ -350,8 +380,9 @@ export function parseTable(html: string) {
           if (!hasThead) {
             hasThead = true;
             const theadRows = extractRows(chunk);
-            for (const row of theadRows) {
-              for (const cell of row.cells) {
+            headerRows.push(...theadRows);
+            if (theadRows.length > 0) {
+              for (const cell of theadRows[0].cells) {
                 headers.push({ html: cell.html, attrs: cell.attrs, tag: cell.tag });
               }
             }
@@ -379,7 +410,7 @@ export function parseTable(html: string) {
     pos++;
   }
 
-  return { headers, rows, footerRows, tableAttrs };
+  return { headers, headerRows, rows, footerRows, tableAttrs };
 }
 
 function compareAlignedIndices(
@@ -589,11 +620,24 @@ export function renderMergedTable(
   rowMapping: any[],
   execute: any,
   footerMapping: any[] = [],
+  headerMapping: any[] = [],
 ): string {
   let html = `<table${newTable.tableAttrs || oldTable.tableAttrs}>`;
 
-  // Render Header (only if at least one table has headers)
-  if (oldTable.headers.length > 0 || newTable.headers.length > 0) {
+  // Render Header (preserve multi-row <thead> when either side has multiple header rows)
+  const oldHeaderRows = oldTable.headerRows || [];
+  const newHeaderRows = newTable.headerRows || [];
+  if (oldHeaderRows.length > 1 || newHeaderRows.length > 1) {
+    html += "<thead>";
+    html += renderTableRows(
+      oldHeaderRows,
+      newHeaderRows,
+      headerMapping,
+      colMapping,
+      execute,
+    );
+    html += "</thead>";
+  } else if (oldTable.headers.length > 0 || newTable.headers.length > 0) {
     html += "<thead><tr>";
     colMapping.forEach((m) => {
       const colClass =

@@ -728,5 +728,39 @@ graph TD
     assert.ok(oldMermaid.includes("style B fill:"), oldMermaid);
     assert.ok(newMermaid.includes("style B fill:"), newMermaid);
   });
+
+  it("should not treat circle/cross arrow endpoints (o--o, x--x, o-->, x-->) as phantom node IDs", () => {
+    const arrowCases = [
+      "A o--o B",
+      "A x--x B",
+      "A o--> B",
+      "A x--> B",
+      "A o==o B",
+      "A o-.-o B",
+    ];
+    for (const line of arrowCases) {
+      const nodes = parseMermaidNodes(`graph TD\n  ${line}`);
+      assert.deepStrictEqual(
+        [...nodes.keys()],
+        ["A", "B"],
+        `Arrow '${line}' must not create phantom node IDs`,
+      );
+    }
+
+    const { newMermaid } = computeMermaidDiffPair(
+      "graph TD\n  A --> B",
+      "graph TD\n  A o--o B",
+    );
+    assert.strictEqual(
+      newMermaid.includes("style o "),
+      false,
+      `Must not emit phantom 'style o' rule: ${newMermaid}`,
+    );
+
+    // Legitimate node IDs named 'o' or 'x' and labels containing 'o--o' must still be preserved
+    const legitNodes = parseMermaidNodes('graph TD\n  o["o--o"] --> x');
+    assert.deepStrictEqual([...legitNodes.keys()], ["o", "x"]);
+    assert.strictEqual(legitNodes.get("o")?.label, "o--o");
+  });
 });
 

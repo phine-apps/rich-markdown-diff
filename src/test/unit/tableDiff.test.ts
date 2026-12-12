@@ -256,5 +256,56 @@ describe("parseTable", () => {
     const result = diffTables(oldHtml, newHtml, (a, b) => (a === b ? a : `<del>${a}</del><ins>${b}</ins>`));
     assert.ok(result.includes("ExtraOld"), `Old extra body column must not be dropped: ${result}`);
   });
+
+  it("should preserve multi-row <thead> without flattening rows or adding phantom <td> cells", () => {
+    const oldHtml =
+      "<table><thead><tr><th>A</th><th>B</th></tr><tr><th>A1</th><th>B1</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>";
+    const newHtml =
+      "<table><thead><tr><th>A</th><th>B</th></tr><tr><th>A1</th><th>B2</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>";
+
+    const result = diffTables(oldHtml, newHtml, (a, b) =>
+      a === b ? a : `<del>${a}</del><ins>${b}</ins>`,
+    );
+
+    const theadMatch = result.match(/<thead>([\s\S]*?)<\/thead>/);
+    assert.ok(theadMatch, `Expected <thead> in output: ${result}`);
+    assert.strictEqual(
+      (theadMatch[1].match(/<tr\b/g) || []).length,
+      2,
+      `Multi-row <thead> must retain both <tr> rows: ${result}`,
+    );
+    assert.ok(
+      result.includes("<del>B1</del><ins>B2</ins>"),
+      `Expected granular header cell diff for B1 -> B2: ${result}`,
+    );
+
+    const tbodyMatch = result.match(/<tbody>([\s\S]*?)<\/tbody>/);
+    assert.ok(tbodyMatch, `Expected <tbody> in output: ${result}`);
+    assert.strictEqual(
+      (tbodyMatch[1].match(/<td\b/g) || []).length,
+      2,
+      `Body row must stay 2 columns without phantom empty cells: ${result}`,
+    );
+  });
+
+  it("should preserve self-closing <td /> and <th /> cells without shifting columns", () => {
+    const oldHtml = "<table><tbody><tr><td /><td>2</td></tr></tbody></table>";
+    const newHtml = "<table><tbody><tr><td /><td>3</td></tr></tbody></table>";
+
+    const parsed = parseTable(oldHtml);
+    assert.strictEqual(parsed.rows.length, 1);
+    assert.strictEqual(parsed.rows[0].cells.length, 2);
+    assert.strictEqual(parsed.rows[0].cells[0].html, "");
+    assert.strictEqual(parsed.rows[0].cells[1].html, "2");
+
+    const result = diffTables(oldHtml, newHtml, (a, b) =>
+      a === b ? a : `<del>${a}</del><ins>${b}</ins>`,
+    );
+    assert.ok(
+      result.includes('<td><ins class="diffins"></ins></td><td><ins class="diffins">3</ins></td>') &&
+        result.includes('<td><del class="diffdel"></del></td><td><del class="diffdel">2</del></td>'),
+      `Second column must stay in column 2 without shifting into column 1: ${result}`,
+    );
+  });
 });
 

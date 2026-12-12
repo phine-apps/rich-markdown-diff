@@ -2667,8 +2667,8 @@ export function getWebviewContent(
                 // Defer cleanup to ensure class removal processed? No, sync is fine.
                 // Re-calculate ghosts for split mode
                 cleanupGhosts();
-                scaleSlides();
             }
+            scaleSlides();
             // Recalculate changes and rebuild MDX tabs because visibility changed
             initMdxTabs();
             scheduleLayoutRefresh();
