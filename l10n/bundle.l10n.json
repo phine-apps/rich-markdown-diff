@@ -31,5 +31,19 @@
   "Later": "Later",
   "Quick Edit is only available for editable files.": "Quick Edit is only available for editable files.",
   "Quick Edit target lines are out of range. Please try again after the diff refreshes.": "Quick Edit target lines are out of range. Please try again after the diff refreshes.",
-  "The document has changed since Quick Edit opened. Please try again after the diff refreshes.": "The document has changed since Quick Edit opened. Please try again after the diff refreshes."
+  "The document has changed since Quick Edit opened. Please try again after the diff refreshes.": "The document has changed since Quick Edit opened. Please try again after the diff refreshes.",
+  "Open in Editor": "Open in Editor",
+  "Quick Edit is disabled when comparing a text selection.": "Quick Edit is disabled when comparing a text selection.",
+  "Failed to apply edit: {0}": "Failed to apply edit: {0}",
+  "Could not open link: {0}": "Could not open link: {0}",
+  "No source is available for this side of the diff.": "No source is available for this side of the diff.",
+  "Wikilink target not found: {0}": "Wikilink target not found: {0}",
+  "Could not open the original version. Opening the current file instead.": "Could not open the original version. Opening the current file instead.",
+  "No active diff panel found to export.": "No active diff panel found to export.",
+  "Export HTML": "Export HTML",
+  "Open File": "Open File",
+  "Exported Markdown diff to {0}": "Exported Markdown diff to {0}",
+  "Failed to export HTML: {0}": "Failed to export HTML: {0}",
+  "No Markdown changes are available for this file.": "No Markdown changes are available for this file.",
+  "Empty": "Empty"
 }

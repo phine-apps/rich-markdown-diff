@@ -1951,7 +1951,7 @@ export function activate(context: vscode.ExtensionContext) {
     await createAndBindDiffPanel(
       `${l10n.t("Markdown Diff")}: ${path.basename(targetUri.fsPath)}`,
       context,
-      async () => {
+      async (options) => {
         if (!initialStateConsumed) {
           initialStateConsumed = true;
           return toDiffPanelState(initialComparison);
@@ -1960,6 +1960,8 @@ export function activate(context: vscode.ExtensionContext) {
         const comparison = await resolveSingleFileComparison(
           targetUri,
           comparisonHint,
+          undefined,
+          { refreshStatus: options?.refreshComparisonStatus },
         );
         return toDiffPanelState(comparison);
       },
@@ -2254,8 +2256,13 @@ class DiffEditorProvider implements vscode.CustomReadonlyEditorProvider {
   ): Promise<void> {
     webviewPanel.webview.options = getDiffPanelOptions(this.context);
 
-    await bindDiffPanel(webviewPanel, this.context, async () => {
-      const comparison = await resolveSingleFileComparison(document.uri);
+    await bindDiffPanel(webviewPanel, this.context, async (options) => {
+      const comparison = await resolveSingleFileComparison(
+        document.uri,
+        "auto",
+        undefined,
+        { refreshStatus: options?.refreshComparisonStatus },
+      );
       return toDiffPanelState(comparison);
     });
   }

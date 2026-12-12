@@ -31,5 +31,19 @@
   "Later": "後で",
   "Quick Edit is only available for editable files.": "クイック編集は編集可能なファイルでのみ利用できます。",
   "Quick Edit target lines are out of range. Please try again after the diff refreshes.": "クイック編集の対象行が範囲外です。差分の更新後にもう一度お試しください。",
-  "The document has changed since Quick Edit opened. Please try again after the diff refreshes.": "クイック編集を開いた後にドキュメントが変更されました。差分の更新後にもう一度お試しください。"
+  "The document has changed since Quick Edit opened. Please try again after the diff refreshes.": "クイック編集を開いた後にドキュメントが変更されました。差分の更新後にもう一度お試しください。",
+  "Open in Editor": "エディタで開く",
+  "Quick Edit is disabled when comparing a text selection.": "テキスト選択範囲の比較中はクイック編集を利用できません。",
+  "Failed to apply edit: {0}": "編集の適用に失敗しました: {0}",
+  "Could not open link: {0}": "リンクを開けませんでした: {0}",
+  "No source is available for this side of the diff.": "この側の差分に対応するソースがありません。",
+  "Wikilink target not found: {0}": "Wikilink のリンク先が見つかりません: {0}",
+  "Could not open the original version. Opening the current file instead.": "元のバージョンを開けませんでした。代わりに現在のファイルを開きます。",
+  "No active diff panel found to export.": "エクスポート対象のアクティブな差分パネルが見つかりません。",
+  "Export HTML": "HTML をエクスポート",
+  "Open File": "ファイルを開く",
+  "Exported Markdown diff to {0}": "Markdown の差分を {0} にエクスポートしました",
+  "Failed to export HTML: {0}": "HTML のエクスポートに失敗しました: {0}",
+  "No Markdown changes are available for this file.": "このファイルには表示できる Markdown の変更がありません。",
+  "Empty": "空"
 }

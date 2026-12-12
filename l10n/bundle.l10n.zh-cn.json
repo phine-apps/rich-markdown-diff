@@ -31,5 +31,19 @@
   "Later": "稍后",
   "Quick Edit is only available for editable files.": "快速编辑仅适用于可编辑文件。",
   "Quick Edit target lines are out of range. Please try again after the diff refreshes.": "快速编辑的目标行超出范围。请在差异刷新后重试。",
-  "The document has changed since Quick Edit opened. Please try again after the diff refreshes.": "自快速编辑打开以来文档已发生更改。请在差异刷新后重试。"
+  "The document has changed since Quick Edit opened. Please try again after the diff refreshes.": "自快速编辑打开以来文档已发生更改。请在差异刷新后重试。",
+  "Open in Editor": "在编辑器中打开",
+  "Quick Edit is disabled when comparing a text selection.": "比较选定文本时禁用快速编辑。",
+  "Failed to apply edit: {0}": "应用编辑失败: {0}",
+  "Could not open link: {0}": "无法打开链接: {0}",
+  "No source is available for this side of the diff.": "差异的这一侧没有可用的源文件。",
+  "Wikilink target not found: {0}": "未找到 Wikilink 目标: {0}",
+  "Could not open the original version. Opening the current file instead.": "无法打开原始版本。改为打开当前文件。",
+  "No active diff panel found to export.": "未找到可导出的活动差异面板。",
+  "Export HTML": "导出 HTML",
+  "Open File": "打开文件",
+  "Exported Markdown diff to {0}": "已将 Markdown 差异导出到 {0}",
+  "Failed to export HTML: {0}": "导出 HTML 失败: {0}",
+  "No Markdown changes are available for this file.": "此文件没有可显示的 Markdown 更改。",
+  "Empty": "空"
 }

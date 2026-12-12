@@ -3578,7 +3578,7 @@ export function normalizeMathBlockDiffs(html: string): string {
   ) =>
     source.replace(
       new RegExp(
-        `<${tag}([^>]*)>\\s*(<p[^>]*class=(["'])[^"']*katex-block[^"']*\\2[^>]*>[\\s\\S]*?<\\/p>)\\s*<\\/${tag}>`,
+        `<${tag}([^>]*)>\\s*(<p[^>]*class=(["'])[^"']*katex-block[^"']*\\3[^>]*>[\\s\\S]*?<\\/p>)\\s*<\\/${tag}>`,
         "gi",
       ),
       (_match, attrs: string, block: string) =>
