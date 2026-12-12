@@ -346,8 +346,16 @@ export function parseMermaidNodes(code: string): Map<string, MermaidNode> {
         continue;
       }
 
-      const label = match.slice(2).find(Boolean) || id;
-      if (!nodes.has(id)) {
+      const explicitLabel = match.slice(2).find(Boolean);
+      const label = explicitLabel || id;
+      const existing = nodes.get(id);
+      if (!existing) {
+        nodes.set(id, { id, label, raw: match[0] });
+      } else if (
+        explicitLabel &&
+        existing.label === existing.id &&
+        existing.raw === existing.id
+      ) {
         nodes.set(id, { id, label, raw: match[0] });
       }
     }

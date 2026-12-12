@@ -2126,7 +2126,9 @@ function resolveFilePairComparison(
     activePair.modifiedUri,
   );
 
-  return filePair && isMarkdownPath(filePair.originalUri.fsPath)
+  return filePair &&
+    isMarkdownPath(filePair.originalUri.fsPath) &&
+    isMarkdownPath(filePair.modifiedUri.fsPath)
     ? filePair
     : undefined;
 }
@@ -2285,15 +2287,24 @@ export async function resolveWikilinkUri(
   page: string,
   baseUri: vscode.Uri,
 ): Promise<vscode.Uri | undefined> {
+  // Strip optional Obsidian heading / block anchor (e.g. [[Note#Section]] or ![[Note#^block]])
+  const hashIndex = page ? page.indexOf("#") : -1;
+  const targetPage = (hashIndex >= 0 ? page.slice(0, hashIndex) : page).trim();
+
   // Reject empty, null-byte, or absolute path strings to prevent path traversal
-  if (!page || page.includes("\0") || path.isAbsolute(page) || /^[a-zA-Z]:[\\/]/.test(page)) {
+  if (
+    !targetPage ||
+    page.includes("\0") ||
+    path.isAbsolute(targetPage) ||
+    /^[a-zA-Z]:[\\/]/.test(targetPage)
+  ) {
     return undefined;
   }
 
   const cleanBase = toFileBackedUri(baseUri);
   // 1. Try relative to the base file directory
-  let targetUri = vscode.Uri.joinPath(cleanBase, "..", page);
-  if (!path.extname(page)) {
+  let targetUri = vscode.Uri.joinPath(cleanBase, "..", targetPage);
+  if (!path.extname(targetPage)) {
     targetUri = targetUri.with({ path: targetUri.path + ".md" });
   }
 
@@ -2309,8 +2320,8 @@ export async function resolveWikilinkUri(
   // 2. Try relative to workspace folders
   if (vscode.workspace.workspaceFolders) {
     for (const folder of vscode.workspace.workspaceFolders) {
-      let rootTargetUri = vscode.Uri.joinPath(folder.uri, page);
-      if (!path.extname(page)) {
+      let rootTargetUri = vscode.Uri.joinPath(folder.uri, targetPage);
+      if (!path.extname(targetPage)) {
         rootTargetUri = rootTargetUri.with({ path: rootTargetUri.path + ".md" });
       }
       if (isPathInsideRoot(rootTargetUri, cleanBase)) {
@@ -2326,9 +2337,14 @@ export async function resolveWikilinkUri(
 
   // 3. Search globally in the workspace for shortest path matching
   // Only allow basename searching without path traversal segments
-  const basename = path.basename(page);
-  if (basename && !page.includes("..") && !page.includes("/") && !page.includes("\\")) {
-    const ext = path.extname(page) ? "" : ".md";
+  const basename = path.basename(targetPage);
+  if (
+    basename &&
+    !targetPage.includes("..") &&
+    !targetPage.includes("/") &&
+    !targetPage.includes("\\")
+  ) {
+    const ext = path.extname(targetPage) ? "" : ".md";
     const expectedName = `${basename}${ext}`;
     const escapedBasename = expectedName.replace(/([*?[\]{}])/g, "[$1]");
     const globPattern = `**/${escapedBasename}`;

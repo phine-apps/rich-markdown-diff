@@ -355,5 +355,27 @@ describe("Export HTML Module", () => {
         "Body reference to mermaid.min.js must remain untouched",
       );
     });
+
+    it("should not rewrite single-quoted src or url() inside <pre><code> blocks", async () => {
+      const localUri = "https://file%2B.vscode-resource.vscode-cdn.net/Users/test/sample.png";
+      const mockHtml = `
+<pre><code>&lt;img src='${localUri}'&gt; background: url('${localUri}')</code></pre>
+<img src="${localUri}" alt="real">
+`;
+      const pngBytes = Buffer.from("REAL_PNG");
+      const result = await prepareExportHtml(mockHtml, {
+        readFile: async () => pngBytes,
+      });
+
+      const expectedBase64 = pngBytes.toString("base64");
+      assert.ok(
+        result.includes(`<pre><code>&lt;img src='${localUri}'&gt; background: url('${localUri}')</code></pre>`),
+        `Code block contents must not be rewritten into data URIs: ${result}`,
+      );
+      assert.ok(
+        result.includes(`<img src="data:image/png;base64,${expectedBase64}" alt="real">`),
+        "Real <img> tag outside code block should still be inlined",
+      );
+    });
   });
 });

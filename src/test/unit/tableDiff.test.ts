@@ -239,5 +239,22 @@ describe("parseTable", () => {
     assert.ok(parsed.rows[0].cells[1].html.includes("Inner H"));
     assert.strictEqual(parsed.rows[1].cells[0].html, "Outer 2");
   });
+
+  it("should preserve extra body columns when oldTable has fewer headers than body cells and newTable matches maxCols", () => {
+    const oldHtml = `
+      <table>
+        <thead><tr><th>A</th><th>B</th></tr></thead>
+        <tbody><tr><td>1</td><td>2</td><td>ExtraOld</td></tr></tbody>
+      </table>
+    `;
+    const newHtml = `
+      <table>
+        <thead><tr><th>A</th><th>B</th><th>C</th></tr></thead>
+        <tbody><tr><td>1</td><td>2</td><td>3</td></tr></tbody>
+      </table>
+    `;
+    const result = diffTables(oldHtml, newHtml, (a, b) => (a === b ? a : `<del>${a}</del><ins>${b}</ins>`));
+    assert.ok(result.includes("ExtraOld"), `Old extra body column must not be dropped: ${result}`);
+  });
 });
 
