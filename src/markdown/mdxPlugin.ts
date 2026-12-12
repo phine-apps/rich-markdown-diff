@@ -491,10 +491,6 @@ export default function mdxPlugin(md: MarkdownIt) {
       return false;
     }
 
-    if (silent) {
-      return true;
-    }
-
     const openColons = match[1].length;
     const type = match[2].toLowerCase();
     const title = match[3] ? match[3].trim() : "";
@@ -529,6 +525,15 @@ export default function mdxPlugin(md: MarkdownIt) {
         }
       }
       nextLine++;
+    }
+
+    if (colonStack.length > 0) {
+      // Unclosed admonition; fall back to standard Markdown parsing
+      return false;
+    }
+
+    if (silent) {
+      return true;
     }
 
     const tokenOpen = state.push("admonition_open", "div", 1);
