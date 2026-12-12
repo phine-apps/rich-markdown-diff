@@ -4006,6 +4006,7 @@ export function getWebviewContent(
         const isVisibleMarpSection = (section, pane) => {
             if (!section || !section.isConnected) return false;
             if (section.classList.contains('footnotes')) return false;
+            if (section.parentElement && section.parentElement.closest('section')) return false;
             if (!isInline && pane) {
                 if (pane === leftPane && section.closest('ins')) return false;
                 if (pane === rightPane && section.closest('del')) return false;
@@ -4065,7 +4066,11 @@ export function getWebviewContent(
                  const panes = isInline ? [rightPane] : [leftPane, rightPane];
                  panes.forEach(pane => {
                      if (!pane || pane.clientWidth <= 0) return;
-                     const sections = pane.querySelectorAll('section');
+                     const sections = Array.from(pane.querySelectorAll('section')).filter(s => {
+                         if (s.classList.contains('footnotes')) return false;
+                         if (s.parentElement && s.parentElement.closest('section')) return false;
+                         return true;
+                     });
                      if (sections.length === 0) return;
                      
                      const containerWidth = Math.max(0, pane.clientWidth - 40); // Subtract padding
@@ -4082,9 +4087,19 @@ export function getWebviewContent(
                          s.style.position = 'relative';
                          s.style.left = Math.max(0, offset) + 'px';
     
-                         // Adjust container height to match scaled height
+                         // Adjust container height to match scaled height for single-slide wrappers only
                          const scaledHeight = (baseWidth * 9/16) * scale;
-                         s.parentElement.style.height = (scaledHeight + 20) + 'px'; // + margin
+                         const parent = s.parentElement;
+                         if (
+                             parent &&
+                             !parent.classList.contains('marpit') &&
+                             !parent.classList.contains('marp') &&
+                             !parent.classList.contains('pane') &&
+                             parent.id !== 'left-content' &&
+                             parent.id !== 'right-content'
+                         ) {
+                             parent.style.height = (scaledHeight + 20) + 'px'; // + margin
+                         }
                      });
                  });
              }

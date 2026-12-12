@@ -394,5 +394,27 @@ Paragraph after cards.`;
     );
     assert.ok(result.html.includes("<h2"), "Subsequent heading must still be parsed as a heading");
   });
+
+  it("should not swallow the rest of the document when a Docusaurus admonition is unclosed", () => {
+    const doc = [
+      ":::note",
+      "",
+      "Paragraph that must not be swallowed into an unclosed admonition.",
+      "",
+      "## Following Heading",
+    ].join("\n");
+
+    const result = provider.computeDiff(doc, doc);
+    assert.strictEqual(
+      result.html.includes("mdx-admonition"),
+      false,
+      `Unclosed admonition must fall back to standard Markdown: ${result.html}`,
+    );
+    assert.ok(
+      result.html.includes("Paragraph that must not be swallowed into an unclosed admonition."),
+      "Subsequent paragraph must be preserved",
+    );
+    assert.ok(result.html.includes("<h2"), "Following heading must still be parsed as a heading");
+  });
 });
 
