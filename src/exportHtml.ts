@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import { findClosing } from "./markdown/domUtils";
 
 /**
  * Maps common file extensions to their corresponding MIME types.
@@ -307,19 +308,58 @@ export async function prepareExportHtml(
   }
 
   // 3. Find and replace all local image URLs and asset URLs with Base64 Data URIs
-  // Targets:
+  // Targets (skipping <pre> and <code> blocks so code examples are never mutated):
   // - <img ... src="..." ...>
-  // - CSS url(...) inside style tags
+  // - CSS url(...) inside style tags or inline style attributes
+  const transformOutsideCodeBlocks = (
+    input: string,
+    transformSegment: (segment: string) => string,
+  ): string => {
+    const lower = input.toLowerCase();
+    let out = "";
+    let pos = 0;
+    let segStart = 0;
+
+    while (pos < input.length) {
+      const lt = lower.indexOf("<", pos);
+      if (lt === -1) {
+        break;
+      }
+      let skipTag: "pre" | "code" | null = null;
+      if (lower.startsWith("<pre", lt) && (lt + 4 === lower.length || /[\s/>]/.test(lower[lt + 4]))) {
+        skipTag = "pre";
+      } else if (lower.startsWith("<code", lt) && (lt + 5 === lower.length || /[\s/>]/.test(lower[lt + 5]))) {
+        skipTag = "code";
+      }
+      if (skipTag) {
+        const closeEnd = findClosing(input, lt, skipTag);
+        if (closeEnd !== -1) {
+          out += transformSegment(input.slice(segStart, lt));
+          out += input.slice(lt, closeEnd);
+          pos = closeEnd;
+          segStart = closeEnd;
+          continue;
+        }
+      }
+      pos = lt + 1;
+    }
+    out += transformSegment(input.slice(segStart));
+    return out;
+  };
+
   const uriRegex = /(?:src=["']([^"']+)["']|url\((['"]?)([^'")]+)\2\))/gi;
   const matches: string[] = [];
-  let m: RegExpExecArray | null;
-
-  while ((m = uriRegex.exec(html)) !== null) {
-    const candidateUri = m[1] || m[3];
-    if (candidateUri && !candidateUri.startsWith("data:")) {
-      matches.push(candidateUri);
+  transformOutsideCodeBlocks(html, (segment) => {
+    uriRegex.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = uriRegex.exec(segment)) !== null) {
+      const candidateUri = m[1] || m[3];
+      if (candidateUri && !candidateUri.startsWith("data:")) {
+        matches.push(candidateUri);
+      }
     }
-  }
+    return segment;
+  });
 
   // Deduplicate URIs to process
   const uniqueUris = Array.from(new Set(matches));
@@ -363,20 +403,22 @@ export async function prepareExportHtml(
     }
   }
 
-  // Replace URIs specifically within src attributes and CSS url() expressions
-  html = html.replace(
-    /(src=["'])([^"']+)(["'])|url\((['"]?)([^'")]+)\4\)/gi,
-    (fullMatch, srcPrefix, srcVal, srcSuffix, quote, urlVal) => {
-      if (srcVal) {
-        const replacement = uriToDataMap.get(srcVal);
-        return replacement ? `${srcPrefix}${replacement}${srcSuffix}` : fullMatch;
-      } else if (urlVal) {
-        const replacement = uriToDataMap.get(urlVal);
-        const q = quote || "";
-        return replacement ? `url(${q}${replacement}${q})` : fullMatch;
-      }
-      return fullMatch;
-    },
+  // Replace URIs specifically within src attributes and CSS url() expressions outside code blocks
+  html = transformOutsideCodeBlocks(html, (segment) =>
+    segment.replace(
+      /(src=["'])([^"']+)(["'])|url\((['"]?)([^'")]+)\4\)/gi,
+      (fullMatch, srcPrefix, srcVal, srcSuffix, quote, urlVal) => {
+        if (srcVal) {
+          const replacement = uriToDataMap.get(srcVal);
+          return replacement ? `${srcPrefix}${replacement}${srcSuffix}` : fullMatch;
+        } else if (urlVal) {
+          const replacement = uriToDataMap.get(urlVal);
+          const q = quote || "";
+          return replacement ? `url(${q}${replacement}${q})` : fullMatch;
+        }
+        return fullMatch;
+      },
+    ),
   );
 
   return html;
