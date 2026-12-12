@@ -3506,8 +3506,8 @@ export function getWebviewContent(
           noteRuntimeEvent('stabilize-start');
 
           flushPaneLayout(leftContent);
-          if (layoutStabilizeFrame) {
           flushPaneLayout(rightContent);
+          if (layoutStabilizeFrame) {
             cancelAnimationFrame(layoutStabilizeFrame);
             layoutStabilizeFrame = 0;
           }
