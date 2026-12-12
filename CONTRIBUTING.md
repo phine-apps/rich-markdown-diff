@@ -19,8 +19,9 @@ First off, thank you for considering contributing to Rich Markdown Diff!
 
 1. **Create a new branch** for your feature or bug fix.
 2. **Write clear commit messages.**
-3. **Include tests** if possible.
-4. **Ensure the build passes.**
+3. **Include tests** (unit, integration, or Playwright behavior/VRT tests) covering your changes.
+4. **Keep localization in sync**: If you add or modify user-facing strings, update all three locales (`en`, `ja`, `zh-cn`) in `package.nls*.json` and `l10n/bundle.l10n*.json`.
+5. **Ensure all checks pass** (`compile`, `lint`, `test:unit`, and VRT when UI/rendering changes).
 
 ## Development Setup
 
@@ -37,13 +38,19 @@ First off, thank you for considering contributing to Rich Markdown Diff!
 4. **Run Extension:**
    - Open this folder in VS Code.
    - Press `F5` to start debugging (Launches a new Extension Development Host window).
-
 5. **Run Tests:**
    ```bash
-   pnpm test
-   # or for unit tests
+   # Unit tests (including l10n key sync & security tests)
    pnpm run test:unit
+
+   # VS Code integration tests
+   pnpm test
+
+   # Visual Regression & Webview browser behavior tests (Docker, matches CI)
+   pnpm run test:visual:docker
    ```
+
+For architecture details, security invariants, and the local VSIX smoke test checklist, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## License
 

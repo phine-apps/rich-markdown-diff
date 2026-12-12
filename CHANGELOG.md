@@ -2,6 +2,21 @@
 
 All notable changes to **Rich Markdown Diff** will be documented in this file.
 
+## [Unreleased]
+
+### Fixed & Hardened
+
+- **Structural Diff & Security**: Hardened DOM ID isolation, `sanitize-html` boundaries, HTML attribute parsing, list container diffs, `fixInvalidNesting` linear-time complexity, math block diff normalization, and polynomial regex elimination (`cleanupCheckboxArtifacts`, `isSafeCssImportRule`).
+- **MDX & Mermaid**: Fixed multi-line HTML comments and opening-line parsing in MDX blocks, preserved Mermaid chained edge nodes, quote/fence handling, and element-level diff accuracy.
+- **Visual Conflict Resolver**: Added `diff3` base section rendering, local image resolution (`localResourceRoots` + `imageResolver`), and preview diff highlight styling.
+- **Extension Host, Clipboard & Export**: Fixed clipboard comparison config sync and refresh, `deactivate()` timer/channel cleanup, `refreshComparisonStatus` forwarding, out-of-workspace resource roots, `openLink` query stripping, wikilink/image resolution, Inline-mode double-click routing, and HTML export edge cases.
+- **Localization**: Synchronized missing `package.nls*.json` and `l10n/bundle.l10n*.json` keys across English, Japanese, and Simplified Chinese.
+
+### Engineering & Testing
+
+- Added PR/push CI workflow (`.github/workflows/ci.yml`) running compile, lint, unit tests, and VS Code integration tests.
+- Added automated `l10n`/`package.nls` key synchronization unit tests, ReDoS regression guards, Conflict Editor & link integration tests, and Playwright Webview interactive behavior tests.
+
 ## [1.7.0] - 2026-12-06
 
 ### Improved in 1.7.0
