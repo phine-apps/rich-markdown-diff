@@ -63,6 +63,7 @@ function escapeHtml(text: string): string {
 
 // We need to track active panels to dispatch commands to them
 let activePanel: vscode.WebviewPanel | undefined;
+const panelResourceRoots = new WeakMap<vscode.WebviewPanel, readonly vscode.Uri[]>();
 let selectedForCompareUri: vscode.Uri | undefined;
 let activeEditorRepositorySubscription: vscode.Disposable | undefined;
 let activeEditorRepository: GitRepository | undefined;
@@ -313,15 +314,55 @@ function ensureMarkdownUri(uri: vscode.Uri): boolean {
   return true;
 }
 
-function getDiffPanelOptions(context: vscode.ExtensionContext) {
+function getParentDirectoryUris(
+  uris: readonly (vscode.Uri | undefined)[],
+): vscode.Uri[] {
+  const seen = new Set<string>();
+  const result: vscode.Uri[] = [];
+  for (const uri of uris) {
+    if (!uri) {
+      continue;
+    }
+    const fileUri = toFileBackedUri(uri);
+    if (fileUri.scheme !== "file" || !fileUri.fsPath) {
+      continue;
+    }
+    const dirPath = path.dirname(path.resolve(fileUri.fsPath));
+    const key = process.platform === "win32" ? dirPath.toLowerCase() : dirPath;
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(vscode.Uri.file(dirPath));
+    }
+  }
+  return result;
+}
+
+function getDiffPanelOptions(
+  context: vscode.ExtensionContext,
+  extraResourceRoots: readonly vscode.Uri[] = [],
+) {
+  const seen = new Set<string>();
+  const localResourceRoots: vscode.Uri[] = [];
+  const candidates = [
+    vscode.Uri.joinPath(context.extensionUri, "media"),
+    vscode.Uri.joinPath(context.extensionUri, "data"),
+    ...(vscode.workspace.workspaceFolders?.map((folder) => folder.uri) ?? []),
+    ...extraResourceRoots,
+  ];
+  for (const root of candidates) {
+    const key =
+      process.platform === "win32"
+        ? root.fsPath.toLowerCase()
+        : root.fsPath;
+    if (!seen.has(key)) {
+      seen.add(key);
+      localResourceRoots.push(root);
+    }
+  }
   return {
     enableScripts: true,
     enableFindWidget: true,
-    localResourceRoots: [
-      vscode.Uri.joinPath(context.extensionUri, "media"),
-      vscode.Uri.joinPath(context.extensionUri, "data"),
-      ...(vscode.workspace.workspaceFolders?.map((folder) => folder.uri) ?? []),
-    ],
+    localResourceRoots,
   };
 }
 
@@ -1013,8 +1054,11 @@ export function attachDiffWebviewMessageHandler(
       }
 
       const hashIndex = rawHref.indexOf("#");
-      const rawPathPart = hashIndex >= 0 ? rawHref.slice(0, hashIndex) : rawHref;
+      const beforeHash = hashIndex >= 0 ? rawHref.slice(0, hashIndex) : rawHref;
       const fragment = hashIndex >= 0 ? rawHref.slice(hashIndex + 1) : "";
+      const queryIndex = beforeHash.indexOf("?");
+      const rawPathPart =
+        queryIndex >= 0 ? beforeHash.slice(0, queryIndex) : beforeHash;
       if (!rawPathPart) {
         return;
       }
@@ -1338,6 +1382,15 @@ async function bindDiffPanel(
       }
 
       currentState = nextState;
+      const extraRoots = getParentDirectoryUris([
+        nextState.originalImageBaseUri,
+        nextState.modifiedImageBaseUri,
+        nextState.fallbackSourceUri,
+        nextState.originalUri,
+        nextState.modifiedUri,
+      ]);
+      panelResourceRoots.set(panel, extraRoots);
+      panel.webview.options = getDiffPanelOptions(context, extraRoots);
       syncFileWatchers(nextState.watchUris);
 
       if (currentRepository !== nextState.repository) {
@@ -1619,6 +1672,7 @@ export function activate(context: vscode.ExtensionContext) {
           vscode.Uri.joinPath(context.extensionUri, "media").fsPath,
           vscode.Uri.joinPath(context.extensionUri, "data").fsPath,
           ...(vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ?? []),
+          ...(panelResourceRoots.get(targetPanel)?.map((uri) => uri.fsPath) ?? []),
         ];
         const htmlContent = await prepareExportHtml(rawHtml, {
           allowedRoots,
@@ -1716,12 +1770,14 @@ export function activate(context: vscode.ExtensionContext) {
       const diffProvider = new MarkdownDiffProvider();
       await diffProvider.waitForReady();
 
+      const clipboardResourceRoots = getParentDirectoryUris([document.uri]);
       const panel = vscode.window.createWebviewPanel(
         "markdownDiff",
         "Markdown Diff",
         vscode.ViewColumn.Active,
-        getDiffPanelOptions(context),
+        getDiffPanelOptions(context, clipboardResourceRoots),
       );
+      panelResourceRoots.set(panel, clipboardResourceRoots);
 
       let isDisposed = false;
       const panelDisposables: { message?: vscode.Disposable } = {};
@@ -2040,6 +2096,13 @@ export function activate(context: vscode.ExtensionContext) {
           return;
         }
 
+        if (
+          !ensureMarkdownUri(selectedForCompareUri) ||
+          !ensureMarkdownUri(targetUri)
+        ) {
+          return;
+        }
+
         void showTwoFilesDiff(selectedForCompareUri, targetUri, context);
 
         // Reset state
@@ -2254,7 +2317,12 @@ class DiffEditorProvider implements vscode.CustomReadonlyEditorProvider {
     webviewPanel: vscode.WebviewPanel,
     _token: vscode.CancellationToken,
   ): Promise<void> {
-    webviewPanel.webview.options = getDiffPanelOptions(this.context);
+    const customEditorRoots = getParentDirectoryUris([document.uri]);
+    panelResourceRoots.set(webviewPanel, customEditorRoots);
+    webviewPanel.webview.options = getDiffPanelOptions(
+      this.context,
+      customEditorRoots,
+    );
 
     await bindDiffPanel(webviewPanel, this.context, async (options) => {
       const comparison = await resolveSingleFileComparison(

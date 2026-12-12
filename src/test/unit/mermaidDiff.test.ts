@@ -531,5 +531,28 @@ graph TD
     assert.ok(oldMermaid.includes("style A "), `Original diagram should highlight modified node A: ${oldMermaid}`);
     assert.ok(newMermaid.includes("style A "), `Modified diagram should highlight modified node A: ${newMermaid}`);
   });
+
+  it("should parse node labels containing mixed quotes and edges with single-quoted labels", () => {
+    const code = [
+      "flowchart TD",
+      `  A["Don't stop"] --> B['Say "hi" [v1]']`,
+      `  B --> C['End [done]']`,
+    ].join("\n");
+
+    const nodes = parseMermaidNodes(code);
+    assert.strictEqual(nodes.get("A")?.label, "Don't stop");
+    assert.strictEqual(nodes.get("B")?.label, 'Say "hi" [v1]');
+    assert.strictEqual(nodes.get("C")?.label, "End [done]");
+
+    const edges = parseMermaidEdges(code);
+    assert.strictEqual(edges.length, 2);
+    assert.deepStrictEqual(
+      edges.map((e) => [e.from, e.to]),
+      [
+        ["A", "B"],
+        ["B", "C"],
+      ],
+    );
+  });
 });
 
