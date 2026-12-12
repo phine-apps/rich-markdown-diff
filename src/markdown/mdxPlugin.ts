@@ -28,6 +28,78 @@ import MarkdownIt = require("markdown-it");
  * Parses XML/JSX tag attributes, supporting string values, single/double quotes, 
  * and React curly braces e.g. prop={value} or prop="value".
  */
+/**
+ * Scans from an opening `{` of a JSX expression attribute to its matching `}`,
+ * respecting single/double-quoted strings with backslash escapes and template literals
+ * (including `${...}` interpolations). Returns the index of the matching `}`, or -1 if unclosed.
+ */
+function findMatchingJsxBrace(text: string, openBraceIdx: number): number {
+  let depth = 1;
+  let i = openBraceIdx + 1;
+  let inQuote: '"' | "'" | null = null;
+  let inTemplate = false;
+  const templateExprDepths: number[] = [];
+
+  while (i < text.length && depth > 0) {
+    const ch = text[i];
+    if (inQuote) {
+      if (ch === "\\" && i + 1 < text.length) {
+        i += 2;
+        continue;
+      }
+      if (ch === inQuote) {
+        inQuote = null;
+      }
+      i++;
+      continue;
+    }
+    if (inTemplate) {
+      if (ch === "\\" && i + 1 < text.length) {
+        i += 2;
+        continue;
+      }
+      if (ch === "`") {
+        inTemplate = false;
+        i++;
+        continue;
+      }
+      if (ch === "$" && text[i + 1] === "{") {
+        depth++;
+        templateExprDepths.push(depth);
+        inTemplate = false;
+        i += 2;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inQuote = ch;
+    } else if (ch === "`") {
+      inTemplate = true;
+    } else if (ch === "{") {
+      depth++;
+    } else if (ch === "}") {
+      if (
+        templateExprDepths.length > 0 &&
+        templateExprDepths[templateExprDepths.length - 1] === depth
+      ) {
+        templateExprDepths.pop();
+        depth--;
+        inTemplate = true;
+        i++;
+        continue;
+      }
+      depth--;
+      if (depth === 0) {
+        return i;
+      }
+    }
+    i++;
+  }
+  return -1;
+}
+
 function parseAttributes(attrsText: string): [string, string][] {
   const attrs: [string, string][] = [];
   let i = 0;
@@ -68,30 +140,11 @@ function parseAttributes(attrsText: string): [string, string][] {
           attrs.push([name, val]);
           continue;
         } else if (attrsText[i] === "{") {
-          let depth = 1;
-          const startVal = ++i;
-          let inQ: string | null = null;
-          while (i < len && depth > 0) {
-            const c = attrsText[i];
-            if (inQ) {
-              if (c === inQ) {
-                inQ = null;
-              }
-            } else if (c === '"' || c === "'") {
-              inQ = c;
-            } else if (c === "{") {
-              depth++;
-            } else if (c === "}") {
-              depth--;
-            }
-            if (depth > 0) {
-              i++;
-            }
-          }
-          const val = attrsText.slice(startVal, i);
-          if (i < len) {
-            i++;
-          }
+          const startVal = i + 1;
+          const closeBraceIdx = findMatchingJsxBrace(attrsText, i);
+          const endVal = closeBraceIdx >= 0 ? closeBraceIdx : len;
+          const val = attrsText.slice(startVal, endVal);
+          i = closeBraceIdx >= 0 ? closeBraceIdx + 1 : len;
           attrs.push([name, val]);
           continue;
         }
@@ -110,7 +163,8 @@ interface MdxTagInfo {
 }
 
 /**
- * Robustly parses an opening XML/JSX tag, respecting quotes (' and ") and curly braces ({ }) so that
+ * Robustly parses an opening XML/JSX tag, respecting quotes (' and ") and curly braces ({ })
+ * including escaped quotes and template literals inside JSX expressions so that
  * attribute values or expressions containing `>` do not prematurely terminate tag matching.
  */
 function parseMdxTag(text: string): MdxTagInfo | null {
@@ -120,7 +174,6 @@ function parseMdxTag(text: string): MdxTagInfo | null {
   }
   const tagName = nameMatch[1];
   let inQuote: string | null = null;
-  let braceDepth = 0;
   let tagEndIdx = -1;
   for (let i = nameMatch[0].length; i < text.length; i++) {
     const ch = text[i];
@@ -131,12 +184,14 @@ function parseMdxTag(text: string): MdxTagInfo | null {
     } else if (ch === '"' || ch === "'") {
       inQuote = ch;
     } else if (ch === "{") {
-      braceDepth++;
-    } else if (ch === "}") {
-      braceDepth = Math.max(0, braceDepth - 1);
-    } else if (braceDepth === 0 && (ch === "," || ch === "<")) {
+      const closeBraceIdx = findMatchingJsxBrace(text, i);
+      if (closeBraceIdx === -1) {
+        return null;
+      }
+      i = closeBraceIdx;
+    } else if (ch === "," || ch === "<") {
       return null;
-    } else if (ch === ">" && braceDepth === 0) {
+    } else if (ch === ">") {
       tagEndIdx = i;
       break;
     }
@@ -438,12 +493,16 @@ export default function mdxPlugin(md: MarkdownIt) {
     const closeTag = `</${tagName}>`;
     let closeLineBefore = "";
     let closeLineAfter = "";
+    let closeRawStart = -1;
+    let closeRawEnd = -1;
     let foundClose = false;
 
     while (nextLine < endLine) {
       const nextPos = state.bMarks[nextLine] + state.tShift[nextLine];
       const nextMax = state.eMarks[nextLine];
-      const nextLineText = state.src.slice(nextPos, nextMax).trim();
+      const rawNextSlice = state.src.slice(nextPos, nextMax);
+      const leadingWs = rawNextSlice.length - rawNextSlice.trimStart().length;
+      const nextLineText = rawNextSlice.trim();
 
       if (!inHtmlComment) {
         const fenceRes = updateFenceState(fence, nextLineText);
@@ -466,6 +525,8 @@ export default function mdxPlugin(md: MarkdownIt) {
       if (scan.closedAtZero) {
         closeLineBefore = nextLineText.slice(0, scan.closeStart).trimEnd();
         closeLineAfter = nextLineText.slice(scan.closeEnd).trim();
+        closeRawStart = nextPos + leadingWs + scan.closeStart;
+        closeRawEnd = nextPos + leadingWs + scan.closeEnd;
         foundClose = true;
         break;
       }
@@ -486,16 +547,6 @@ export default function mdxPlugin(md: MarkdownIt) {
     tokenOpen.markup = fullTag;
     tokenOpen.map = [startLine, startLine + 1];
     tokenOpen.meta = { tagName, attrs };
-
-    const pushParagraphLine = (lineNum: number, content: string) => {
-      const pOpen = state.push("paragraph_open", "p", 1);
-      pOpen.map = [lineNum, lineNum + 1];
-      const pInline = state.push("inline", "", 0);
-      pInline.content = content;
-      pInline.children = [];
-      pInline.map = [lineNum, lineNum + 1];
-      state.push("paragraph_close", "p", -1);
-    };
 
     // Recursively parse inner lines as Markdown block tokens.
     // When content follows the opening tag on startLine (e.g. `<Card>Hello` or `<Card><Card>`),
@@ -529,19 +580,45 @@ export default function mdxPlugin(md: MarkdownIt) {
     } else {
       state.md.block.tokenize(state, startLine + 1, nextLine);
     }
-    state.parentType = oldParentType;
 
-    if (closeLineBefore.length > 0) {
-      pushParagraphLine(nextLine, closeLineBefore);
+    if (closeLineBefore.length > 0 && closeRawStart >= 0) {
+      const oldEMark = state.eMarks[nextLine];
+      state.eMarks[nextLine] = closeRawStart;
+      try {
+        state.md.block.tokenize(state, nextLine, nextLine + 1);
+      } finally {
+        state.eMarks[nextLine] = oldEMark;
+      }
     }
+    state.parentType = oldParentType;
 
     const tokenClose = state.push("mdx_close", "div", -1);
     tokenClose.markup = closeTag;
     tokenClose.map = [nextLine, nextLine + 1];
     tokenClose.meta = { tagName };
 
-    if (closeLineAfter.length > 0) {
-      pushParagraphLine(nextLine, closeLineAfter);
+    if (closeLineAfter.length > 0 && closeRawEnd >= 0) {
+      const oldBMark = state.bMarks[nextLine];
+      const oldTShift = state.tShift[nextLine];
+      const oldSCount = state.sCount[nextLine];
+      const nextMax = state.eMarks[nextLine];
+      let afterPos = closeRawEnd;
+      while (
+        afterPos < nextMax &&
+        (state.src[afterPos] === " " || state.src[afterPos] === "\t")
+      ) {
+        afterPos++;
+      }
+      state.bMarks[nextLine] = afterPos;
+      state.tShift[nextLine] = 0;
+      state.sCount[nextLine] = state.blkIndent;
+      try {
+        state.md.block.tokenize(state, nextLine, nextLine + 1);
+      } finally {
+        state.bMarks[nextLine] = oldBMark;
+        state.tShift[nextLine] = oldTShift;
+        state.sCount[nextLine] = oldSCount;
+      }
     }
 
     state.line = Math.min(nextLine + 1, endLine);

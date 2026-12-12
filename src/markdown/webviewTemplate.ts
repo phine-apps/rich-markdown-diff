@@ -4269,11 +4269,15 @@ export function getWebviewContent(
             lastQuickEditStart = null;
             BlockEditor.close();
 
-            let side = pane === leftPane ? 'original' : 'modified';
-
             // Find closest element with data-line
             const lineEl = target.closest('[data-line]');
             if (!lineEl) return;
+
+            // In Inline mode, <del> blocks live inside rightPane but carry original-side data-line.
+            const side =
+                pane === leftPane || (isInline && Boolean(lineEl.closest('del')))
+                    ? 'original'
+                    : 'modified';
             
             const lineStart = parseInt(lineEl.getAttribute('data-line'), 10);
 

@@ -505,5 +505,50 @@ Paragraph after cards.`;
       `Closing tag after --> on same line should close the card cleanly: ${sameLineResult.html}`,
     );
   });
+
+  it("should parse JSX attributes containing escaped quotes and template literals with > or }", () => {
+    const doc = [
+      '<Card title={"a\\"b > c"} />',
+      "",
+      '<Card title={`count: ${x > 1 ? "a\\"}" : "b"}`} />',
+    ].join("\n");
+
+    const result = provider.computeDiff(doc, doc);
+    const fallbackMatches = result.html.match(/class="mdx-fallback-card mdx-self-closing"/g) || [];
+    assert.strictEqual(
+      fallbackMatches.length,
+      2,
+      `Both self-closing cards with escaped quotes / template literals should be parsed: ${result.html}`,
+    );
+    assert.strictEqual(
+      result.html.includes("&lt;Card title="),
+      false,
+      `JSX tags must not fall back to raw paragraph text: ${result.html}`,
+    );
+  });
+
+  it("should tokenize block Markdown on the closing line before and after </Tag>", () => {
+    const doc = [
+      '<Card title="Demo">',
+      "Body line",
+      "## Inner Heading </Card> ## Outer Heading",
+    ].join("\n");
+
+    const result = provider.computeDiff(doc, doc);
+    assert.ok(
+      result.html.includes("<h2") && result.html.includes("Inner Heading"),
+      `Heading before </Card> should be tokenized as <h2>: ${result.html}`,
+    );
+    assert.ok(
+      result.html.includes("Outer Heading") && !result.html.includes("<p>## Outer Heading</p>"),
+      `Heading after </Card> should be tokenized as <h2>, not raw <p>: ${result.html}`,
+    );
+    const h2Matches = result.html.match(/<h2\b/g) || [];
+    assert.strictEqual(
+      h2Matches.length,
+      2,
+      `Expected two <h2> headings (before and after </Card>): ${result.html}`,
+    );
+  });
 });
 

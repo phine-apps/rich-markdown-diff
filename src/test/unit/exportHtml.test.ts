@@ -377,5 +377,33 @@ describe("Export HTML Module", () => {
         "Real <img> tag outside code block should still be inlined",
       );
     });
+
+    it("should not rewrite data-src attributes and should strip #hash from KaTeX font URLs", async () => {
+      const localUri = "https://file%2B.vscode-resource.vscode-cdn.net/Users/test/sample.png";
+      const katexFontUri = "https://file%2B.vscode-resource.vscode-cdn.net/ext/media/katex/fonts/KaTeX_Main-Regular.woff2?v=1#iefix";
+      const mockHtml = `
+<style>@font-face { src: url('${katexFontUri}') format('woff2'); }</style>
+<div data-src="${localUri}"></div>
+<img src="${localUri}" alt="real">
+`;
+      const pngBytes = Buffer.from("PNG_DATA");
+      const result = await prepareExportHtml(mockHtml, {
+        readFile: async () => pngBytes,
+      });
+
+      const expectedBase64 = pngBytes.toString("base64");
+      assert.ok(
+        result.includes(`data-src="${localUri}"`),
+        `data-src attribute must not be rewritten into a Data URI: ${result}`,
+      );
+      assert.ok(
+        result.includes(`<img src="data:image/png;base64,${expectedBase64}" alt="real">`),
+        "Real src attribute should still be inlined",
+      );
+      assert.ok(
+        result.includes("KaTeX_Main-Regular.woff2')") && !result.includes("#iefix"),
+        `KaTeX font CDN URL must strip #hash fragment: ${result}`,
+      );
+    });
   });
 });
