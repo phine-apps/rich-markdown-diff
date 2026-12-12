@@ -45,5 +45,14 @@
   "Exported Markdown diff to {0}": "已将 Markdown 差异导出到 {0}",
   "Failed to export HTML: {0}": "导出 HTML 失败: {0}",
   "No Markdown changes are available for this file.": "此文件没有可显示的 Markdown 更改。",
-  "Empty": "空"
+  "Empty": "空",
+  "No headings": "无标题",
+  "Top": "顶部",
+  "Side-by-Side": "并排对比",
+  "Swipe": "滑动对比",
+  "Onion Skin": "洋葱皮",
+  "Loading source...": "正在加载源代码...",
+  "Cancel": "取消",
+  "Save": "保存",
+  "Saving...": "正在保存..."
 }

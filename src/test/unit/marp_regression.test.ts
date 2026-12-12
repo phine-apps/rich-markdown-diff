@@ -238,4 +238,25 @@ theme: gaia
     assert.ok(scoped.includes("#left-pane .marpit div.marpit-wrapper"), `div.marpit-wrapper must not be corrupted: ${scoped}`);
     assert.ok(scoped.includes("#left-pane .marpit .after"), `Following rule must remain properly scoped: ${scoped}`);
   });
+
+  it("should escape single quotes, backslashes, and newlines in resolveCssUrls", () => {
+    const css = `section { background-image: url("user's-bg.png"); }`;
+    const resolved = resolveCssUrls(
+      css,
+      (src) => `https://file+.vscode-resource.vscode-cdn.net/dir/${src}`,
+    );
+    assert.strictEqual(
+      resolved,
+      `section { background-image: url('https://file+.vscode-resource.vscode-cdn.net/dir/user\\'s-bg.png'); }`,
+    );
+
+    const injected = resolveCssUrls(
+      `section { background-image: url(bg.png); }`,
+      () => `https://example.test/a\\b'c\nd`,
+    );
+    assert.strictEqual(
+      injected,
+      `section { background-image: url('https://example.test/a\\\\b\\'c\\a d'); }`,
+    );
+  });
 });
