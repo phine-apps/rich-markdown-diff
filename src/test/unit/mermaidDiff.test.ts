@@ -6,6 +6,7 @@ import {
   parseMermaidEdges,
   isFlowchartMermaid,
   stripMermaidComment,
+  stripMermaidEdgeLabels,
   MERMAID_DIFF_PALETTES,
 } from "../../markdown/mermaidDiff";
 import { getWebviewContent } from "../../markdown/webviewTemplate";
@@ -687,6 +688,45 @@ graph TD
       metaResult.html.includes('class="mermaid"'),
       `Mermaid fence with extra info parameters should render as mermaid div: ${metaResult.html}`,
     );
+  });
+
+  it("should preserve intermediate nodes in chained undirected/decorated Mermaid edges", () => {
+    const cases = [
+      "A --- B[Step 2] --> C",
+      "A === B[Step 2] ==> C",
+      "A -.- B[Step 2] -.-> C",
+      "A --o B[Step 2] --> C",
+      "A --x B[Step 2] --> C",
+    ];
+
+    for (const line of cases) {
+      const stripped = stripMermaidEdgeLabels(line);
+      assert.ok(
+        stripped.includes("B[Step 2]"),
+        `stripMermaidEdgeLabels must preserve intermediate node in '${line}', got: '${stripped}'`,
+      );
+      const nodes = parseMermaidNodes(`graph TD\n  ${line}`);
+      assert.ok(nodes.has("A") && nodes.has("B") && nodes.has("C"), `Missing nodes for '${line}': ${[...nodes.keys()]}`);
+      assert.strictEqual(nodes.get("B")?.label, "Step 2");
+    }
+
+    // Inline labels followed by another chained edge must still strip only the label
+    assert.strictEqual(
+      stripMermaidEdgeLabels("A -- label1 --- B -- label2 --> C"),
+      "A --- B --> C",
+    );
+    assert.strictEqual(
+      stripMermaidEdgeLabels("A -- step-1 --> B"),
+      "A --> B",
+    );
+
+    // Diff styling must still be applied when intermediate node B is modified
+    const { oldMermaid, newMermaid } = computeMermaidDiffPair(
+      "graph TD\n  A --- B[Old] --> C",
+      "graph TD\n  A --- B[New] --> C",
+    );
+    assert.ok(oldMermaid.includes("style B fill:"), oldMermaid);
+    assert.ok(newMermaid.includes("style B fill:"), newMermaid);
   });
 });
 
