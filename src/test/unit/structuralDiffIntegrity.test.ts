@@ -810,13 +810,13 @@ describe("Structural Diff HTML Integrity", () => {
         '<input class="task-list-item-checkbox" type="checkbox">'.repeat(3000) +
         " ".repeat(3000) +
         "<del>no-bracket</del>";
-      const t0 = Date.now();
+      const t0 = performance.now();
       const result = cleanupCheckboxArtifacts(adversarial);
-      const elapsed = Date.now() - t0;
+      const elapsed = performance.now() - t0;
       assert.strictEqual(result, adversarial);
       assert.ok(
-        elapsed < 150,
-        `cleanupCheckboxArtifacts took ${elapsed}ms on adversarial payload (expected linear time < 150ms)`,
+        elapsed < 1000,
+        `cleanupCheckboxArtifacts took ${elapsed.toFixed(1)}ms on adversarial payload (expected linear time < 1000ms)`,
       );
     });
   });

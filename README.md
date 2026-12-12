@@ -66,7 +66,7 @@ The following default shortcuts are available when the visual diff panel is acti
 
 | Shortcut (Mac) | Shortcut (Windows/Linux) | Command | Description |
 | --- | --- | --- | --- |
-| `F7` / `Shift+F7` | `F7` / `Shift+F7` (or `Alt+F5` / `Shift+Alt+F5`) | Next / Previous Change | Jump to the next or previous diff highlight. |
+| `F7` / `Shift+F7` (or `Option+F5` / `Shift+Option+F5`) | `F7` / `Shift+F7` (or `Alt+F5` / `Shift+Alt+F5`) | Next / Previous Change | Jump to the next or previous diff highlight. |
 | `Option+F7` | `Alt+F7` | Toggle Inline View | Toggle between Side-by-Side and Inline diff layouts. |
 | `Option+F8` | `Alt+F8` | Toggle Fold Unchanged | Fold or unfold unchanged Markdown blocks. |
 | `Cmd+Shift+C` | `Ctrl+Shift+C` | Compare with Clipboard | Compare active Markdown document with clipboard content. |

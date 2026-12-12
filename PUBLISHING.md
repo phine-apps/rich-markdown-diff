@@ -5,12 +5,12 @@
 1. **VS Code Marketplace (MS)**:
    - You need a Personal Access Token (PAT) from Azure DevOps.
    - Ensure the publisher `phine-apps` exists and you are a member.
-   - Login: `vsce login phine-apps`
+   - Login: `pnpm exec vsce login phine-apps`
 
 2. **OpenVSX**:
    - You need an Access Token from open-vsx.org.
    - Create namespace `phine-apps` if not exists.
-   - Login: `npx ovsx login phine-apps`
+   - Login: `pnpm exec ovsx login phine-apps`
 
 ## Commands
 

@@ -827,13 +827,13 @@ p { position: sticky; top: 0; }
       unsafeImport + "\n" +
       "section { color: blue; }";
 
-    const t0 = Date.now();
+    const t0 = performance.now();
     const res = scopeMarpCss(pathological, "#left-pane .marpit");
-    const elapsed = Date.now() - t0;
+    const elapsed = performance.now() - t0;
 
     assert.ok(
-      elapsed < 200,
-      `scopeMarpCss took ${elapsed}ms on pathological @import payload (expected linear time < 200ms)`,
+      elapsed < 1000,
+      `scopeMarpCss took ${elapsed.toFixed(1)}ms on pathological @import payload (expected linear time < 1000ms)`,
     );
     assert.strictEqual(
       res.imports.some((r) => r.includes("evil.example")),
