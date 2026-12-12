@@ -45,5 +45,14 @@
   "Exported Markdown diff to {0}": "Markdown の差分を {0} にエクスポートしました",
   "Failed to export HTML: {0}": "HTML のエクスポートに失敗しました: {0}",
   "No Markdown changes are available for this file.": "このファイルには表示できる Markdown の変更がありません。",
-  "Empty": "空"
+  "Empty": "空",
+  "No headings": "見出しなし",
+  "Top": "先頭",
+  "Side-by-Side": "並列表示",
+  "Swipe": "スワイプ",
+  "Onion Skin": "オニオンスキン",
+  "Loading source...": "ソースを読み込み中...",
+  "Cancel": "キャンセル",
+  "Save": "保存",
+  "Saving...": "保存中..."
 }

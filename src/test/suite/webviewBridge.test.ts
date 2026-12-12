@@ -107,6 +107,49 @@ describe("Webview Bridge Integration Tests", () => {
         assert.strictEqual(absoluteResolved, undefined, "Absolute path wikilink must resolve to undefined");
     });
 
+    it("should resolve dotted wikilink note names by falling back to .md", async () => {
+        const { resolveWikilinkUri } = require("../../extension");
+        const dottedNotePath = path.join(path.dirname(tmpFile.fsPath), "2026.12.12.md");
+        fs.writeFileSync(dottedNotePath, "# Daily Note\n", "utf8");
+        try {
+            const resolved = await resolveWikilinkUri("2026.12.12", tmpFile);
+            assert.ok(resolved, "Dotted note name should resolve to 2026.12.12.md");
+            assert.strictEqual(resolved.fsPath, dottedNotePath);
+        } finally {
+            if (fs.existsSync(dottedNotePath)) {
+                fs.unlinkSync(dottedNotePath);
+            }
+        }
+    });
+
+    it("should preserve query/hash suffixes, decode percent-encoded paths, and pass through protocol-relative URLs in createImageResolver", () => {
+        const { createImageResolver } = require("../../extension");
+        const mockWebview = {
+            asWebviewUri: (uri: vscode.Uri) =>
+                vscode.Uri.parse(`https://file+.vscode-resource.vscode-cdn.net${uri.path}`),
+        } as unknown as vscode.Webview;
+
+        const resolver = createImageResolver(tmpFile, mockWebview);
+
+        // Protocol-relative URL must not be rewritten as local file
+        assert.strictEqual(
+            resolver("//cdn.example.com/img.png"),
+            "//cdn.example.com/img.png",
+        );
+
+        // Fragment and query suffixes must be preserved without corrupting the file path
+        const withHash = resolver("diagram.png#gh-dark-mode-only");
+        assert.ok(withHash.endsWith("/diagram.png#gh-dark-mode-only"), withHash);
+
+        const withQuery = resolver("diagram.png?v=2");
+        assert.ok(withQuery.endsWith("/diagram.png?v=2"), withQuery);
+
+        // Percent-encoded spaces must not be double-encoded (%2520)
+        const encoded = resolver("my%20image.png");
+        assert.strictEqual(encoded.includes("%2520"), false, encoded);
+        assert.ok(encoded.endsWith("/my%20image.png") || encoded.endsWith("/my image.png"), encoded);
+    });
+
     it("should handle requestBlockSource and applyEdit via attachDiffWebviewMessageHandler (clipboard diff mode)", async () => {
         const { attachDiffWebviewMessageHandler } = require("../../extension");
 

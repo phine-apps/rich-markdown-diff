@@ -548,5 +548,58 @@ describe("MarkdownDiffProvider - Edge Cases", () => {
       const res = provider.computeDiff(doc, doc);
       assert.strictEqual(res.hasDiff, false, `Unchanged doc with literal <ins>/<del> must have hasDiff=false: ${res.html}`);
     });
+
+    it("should keep all webviewTemplate t(...) keys synced with getWebviewTranslations and l10n bundles", () => {
+      const fs = require("fs") as typeof import("fs");
+      const path = require("path") as typeof import("path");
+      const repoRoot = path.resolve(__dirname, "../../..");
+
+      const templateSrc = fs.readFileSync(
+        path.join(repoRoot, "src/markdown/webviewTemplate.ts"),
+        "utf8",
+      );
+      const extensionSrc = fs.readFileSync(
+        path.join(repoRoot, "src/extension.ts"),
+        "utf8",
+      );
+
+      const usedKeys = new Set<string>();
+      const tCallRegex = /\bt\(\s*(?:"([^"]+)"|'([^']+)')/g;
+      let match: RegExpExecArray | null;
+      while ((match = tCallRegex.exec(templateSrc)) !== null) {
+        usedKeys.add(match[1] ?? match[2]);
+      }
+
+      const fnMatch = extensionSrc.match(
+        /function getWebviewTranslations\(\)\s*\{([\s\S]*?)\n\}/,
+      );
+      assert.ok(fnMatch, "getWebviewTranslations() must exist in src/extension.ts");
+      const fnBody = fnMatch[1];
+
+      const bundles = [
+        "l10n/bundle.l10n.json",
+        "l10n/bundle.l10n.ja.json",
+        "l10n/bundle.l10n.zh-cn.json",
+      ].map((relPath) => ({
+        relPath,
+        data: JSON.parse(
+          fs.readFileSync(path.join(repoRoot, relPath), "utf8"),
+        ) as Record<string, string>,
+      }));
+
+      for (const key of usedKeys) {
+        assert.ok(
+          fnBody.includes(`l10n.t("${key}")`) ||
+            fnBody.includes(`l10n.t(\n      "${key}",`),
+          `Missing webview translation key "${key}" in getWebviewTranslations()`,
+        );
+        for (const bundle of bundles) {
+          assert.ok(
+            Object.prototype.hasOwnProperty.call(bundle.data, key),
+            `Missing webview translation key "${key}" in ${bundle.relPath}`,
+          );
+        }
+      }
+    });
   });
 });

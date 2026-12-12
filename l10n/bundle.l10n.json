@@ -45,5 +45,14 @@
   "Exported Markdown diff to {0}": "Exported Markdown diff to {0}",
   "Failed to export HTML: {0}": "Failed to export HTML: {0}",
   "No Markdown changes are available for this file.": "No Markdown changes are available for this file.",
-  "Empty": "Empty"
+  "Empty": "Empty",
+  "No headings": "No headings",
+  "Top": "Top",
+  "Side-by-Side": "Side-by-Side",
+  "Swipe": "Swipe",
+  "Onion Skin": "Onion Skin",
+  "Loading source...": "Loading source...",
+  "Cancel": "Cancel",
+  "Save": "Save",
+  "Saving...": "Saving..."
 }
