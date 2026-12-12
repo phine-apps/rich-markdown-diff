@@ -459,5 +459,51 @@ Paragraph after cards.`;
       `Should render both outer and inner mdx-card elements: ${result.html}`,
     );
   });
+
+  it("should ignore closing tags inside multi-line HTML comments in MDX blocks", () => {
+    const doc = [
+      '<Card title="Commented">',
+      "<!--",
+      "</Card>",
+      "```",
+      "-->",
+      "After comment body",
+      "</Card>",
+    ].join("\n");
+
+    const result = provider.computeDiff(doc, doc);
+    assert.ok(
+      result.html.includes("After comment body"),
+      `Content after multi-line HTML comment must remain inside card: ${result.html}`,
+    );
+    assert.strictEqual(
+      result.html.includes("&lt;/Card&gt;"),
+      false,
+      `Real closing </Card> must not leak as raw paragraph text: ${result.html}`,
+    );
+    const cardBodyIdx = result.html.indexOf('class="mdx-card-body"');
+    const afterCommentIdx = result.html.indexOf("After comment body");
+    assert.ok(
+      cardBodyIdx !== -1 && afterCommentIdx > cardBodyIdx,
+      `After comment body should appear inside mdx-card-body: ${result.html}`,
+    );
+
+    // Multi-line comment opened on the same line as the opening tag and closed on the same line as </Card>
+    const sameLineCommentDoc = [
+      '<Card title="InlineStart"><!--',
+      "</Card>",
+      "--> </Card>",
+    ].join("\n");
+    const sameLineResult = provider.computeDiff(sameLineCommentDoc, sameLineCommentDoc);
+    assert.ok(
+      sameLineResult.html.includes("InlineStart"),
+      `Card with comment starting on opening line should render properly: ${sameLineResult.html}`,
+    );
+    assert.strictEqual(
+      sameLineResult.html.includes("&lt;/Card&gt;"),
+      false,
+      `Closing tag after --> on same line should close the card cleanly: ${sameLineResult.html}`,
+    );
+  });
 });
 

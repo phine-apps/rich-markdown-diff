@@ -156,27 +156,41 @@ interface MdxLineBalanceResult {
   closeStart: number;
   closeEnd: number;
   endDepth: number;
+  inHtmlComment: boolean;
 }
 
 /**
  * Scans a single line for case-sensitive opening and closing MDX tags matching `tagName`,
- * respecting inline backtick spans, HTML comments, nested tags, and identifier prefixes.
+ * respecting inline backtick spans, single/multi-line HTML comments, nested tags, and identifier prefixes.
  */
 function scanMdxTagBalanceOnLine(
   text: string,
   startIndex: number,
   initialDepth: number,
   tagName: string,
+  initialInHtmlComment: boolean = false,
 ): MdxLineBalanceResult {
   const escapedTagName = tagName.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
   const closeTagRegex = new RegExp(`^<\\/\\s*${escapedTagName}(?:\\s[^>]*)?>`);
 
   let i = startIndex;
   let depth = initialDepth;
+  let inHtmlComment = initialInHtmlComment;
 
   while (i < text.length) {
     if (text[i] === "\n" || text[i] === "\r") {
       break;
+    }
+
+    // Continue skipping an open multi-line HTML comment until `-->`
+    if (inHtmlComment) {
+      const endComment = text.indexOf("-->", i);
+      if (endComment === -1) {
+        break;
+      }
+      i = endComment + 3;
+      inHtmlComment = false;
+      continue;
     }
 
     // Skip balanced inline backtick code spans on the same line
@@ -206,10 +220,11 @@ function scanMdxTagBalanceOnLine(
     }
 
     if (text[i] === "<") {
-      // 1. Skip HTML comments: <!-- ... -->
+      // 1. Skip HTML comments: <!-- ... --> (including multi-line comments)
       if (text.startsWith("<!--", i)) {
         const endComment = text.indexOf("-->", i + 4);
         if (endComment === -1) {
+          inHtmlComment = true;
           break;
         }
         i = endComment + 3;
@@ -229,6 +244,7 @@ function scanMdxTagBalanceOnLine(
             closeStart: i,
             closeEnd,
             endDepth: 0,
+            inHtmlComment: false,
           };
         }
         i = closeEnd;
@@ -256,6 +272,7 @@ function scanMdxTagBalanceOnLine(
     closeStart: -1,
     closeEnd: -1,
     endDepth: depth,
+    inHtmlComment,
   };
 }
 
@@ -413,9 +430,11 @@ export default function mdxPlugin(md: MarkdownIt) {
     const openLineAfter = lineText.slice(fullTag.length).trim();
     let nextLine = startLine + 1;
     let depth = openLineScan.endDepth;
-    let fence: FenceState | null = openLineAfter.length > 0
-      ? updateFenceState(null, openLineAfter).fence
-      : null;
+    let inHtmlComment = openLineScan.inHtmlComment;
+    let fence: FenceState | null =
+      !inHtmlComment && openLineAfter.length > 0
+        ? updateFenceState(null, openLineAfter).fence
+        : null;
     const closeTag = `</${tagName}>`;
     let closeLineBefore = "";
     let closeLineAfter = "";
@@ -426,15 +445,24 @@ export default function mdxPlugin(md: MarkdownIt) {
       const nextMax = state.eMarks[nextLine];
       const nextLineText = state.src.slice(nextPos, nextMax).trim();
 
-      const fenceRes = updateFenceState(fence, nextLineText);
-      fence = fenceRes.fence;
-      if (fenceRes.isFenceBoundary || fence !== null) {
-        nextLine++;
-        continue;
+      if (!inHtmlComment) {
+        const fenceRes = updateFenceState(fence, nextLineText);
+        fence = fenceRes.fence;
+        if (fenceRes.isFenceBoundary || fence !== null) {
+          nextLine++;
+          continue;
+        }
       }
 
-      const scan = scanMdxTagBalanceOnLine(nextLineText, 0, depth, tagName);
+      const scan = scanMdxTagBalanceOnLine(
+        nextLineText,
+        0,
+        depth,
+        tagName,
+        inHtmlComment,
+      );
       depth = scan.endDepth;
+      inHtmlComment = scan.inHtmlComment;
       if (scan.closedAtZero) {
         closeLineBefore = nextLineText.slice(0, scan.closeStart).trimEnd();
         closeLineAfter = nextLineText.slice(scan.closeEnd).trim();

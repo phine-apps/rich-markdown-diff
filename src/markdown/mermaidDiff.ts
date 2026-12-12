@@ -120,16 +120,19 @@ export function stripMermaidEdgeLabels(line: string): string {
   );
   // 2. Remove inline labels:
   // -- label --> -> -->, == label ==> -> ==>, -. label .-> -> -.->
+  // Require whitespace or quote after the opening token (and forbid preceding identical chars)
+  // so chained undirected/decorated links (e.g. `A --- B --> C`, `A --o B --> C`, `A === B ==> C`,
+  // `A -.- B -.-> C`) are not misinterpreted as inline edge labels that swallow node B.
   cleaned = cleaned.replace(
-    /--[ \t]*(?:["'][^"']*["']|(?:[^\s>\n\-]|-(?!>))+(?:[ \t]+(?:[^\s>\n\-]|-(?!>))+)*)[ \t]*(--+>|---+)/g,
+    /(?<!-)--(?:[ \t]+|(?=["']))(?:["'][^"']*["']|(?:[^\s>\n\-]|-(?![->]))+(?:[ \t]+(?:[^\s>\n\-]|-(?![->]))+)*)[ \t]*(--+>|---+)/g,
     "$1",
   );
   cleaned = cleaned.replace(
-    /==[ \t]*(?:["'][^"']*["']|(?:[^\s>\n=]|=(?!>))+(?:[ \t]+(?:[^\s>\n=]|=(?!>))+)*)[ \t]*(==+>|===+)/g,
+    /(?<!=)==(?:[ \t]+|(?=["']))(?:["'][^"']*["']|(?:[^\s>\n=]|=(?![=>]))+(?:[ \t]+(?:[^\s>\n=]|=(?![=>]))+)*)[ \t]*(==+>|===+)/g,
     "$1",
   );
   cleaned = cleaned.replace(
-    /-\.[ \t]*(?:["'][^"']*["']|(?:[^\s.>\n\-]|-(?!>)|\.(?!->|-))+(?:[ \t]+(?:[^\s.>\n\-]|-(?!>)|\.(?!->|-))+)*)[ \t]*\.(->|-)/g,
+    /(?<!-)-\.(?:[ \t]+|(?=["']))(?:["'][^"']*["']|(?:[^\s.>\n\-]|-(?![->])|\.(?!->|-))+(?:[ \t]+(?:[^\s.>\n\-]|-(?![->])|\.(?!->|-))+)*)[ \t]*\.(->|-)/g,
     "-.$1",
   );
   // 3. Remove class annotations attached to nodes: A:::myClass -> A
