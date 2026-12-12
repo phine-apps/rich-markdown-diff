@@ -25,6 +25,7 @@
 import * as assert from "assert";
 import { MarkdownDiffProvider } from "../../markdownDiff";
 import { createMarkdownRenderer } from "../../markdown/renderer";
+import { getWebviewContent } from "../../markdown/webviewTemplate";
 
 describe("Double Click Navigation", () => {
   let provider: MarkdownDiffProvider;
@@ -107,6 +108,14 @@ describe("Double Click Navigation", () => {
     assert.ok(
       end >= start,
       `dd_open data-line-end (${end}) must not be less than data-line (${start})`,
+    );
+  });
+
+  it("routes Inline-mode double-click on <del> blocks to original side in webviewTemplate", () => {
+    const html = getWebviewContent("<del><p data-line=\"3\">old</p></del>", "", "", "", "");
+    assert.ok(
+      html.includes("pane === leftPane || (isInline && Boolean(lineEl.closest('del')))"),
+      "Double-click handler should map <del> blocks in Inline mode to original side",
     );
   });
 });

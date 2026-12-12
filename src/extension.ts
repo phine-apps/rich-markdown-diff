@@ -2414,14 +2414,23 @@ export async function resolveWikilinkUri(
   page: string,
   baseUri: vscode.Uri,
 ): Promise<vscode.Uri | undefined> {
-  // Strip optional Obsidian heading / block anchor (e.g. [[Note#Section]] or ![[Note#^block]])
-  const hashIndex = page ? page.indexOf("#") : -1;
-  const targetPage = (hashIndex >= 0 ? page.slice(0, hashIndex) : page).trim();
+  if (!page || page.includes("\0")) {
+    return undefined;
+  }
 
-  // Reject empty, null-byte, or absolute path strings to prevent path traversal
+  // Strip optional Obsidian heading / block anchor (e.g. [[Note#Section]] or ![[Note#^block]])
+  const hashIndex = page.indexOf("#");
+  const targetPage = (hashIndex >= 0 ? page.slice(0, hashIndex) : page).trim();
+  const fragment = hashIndex >= 0 ? page.slice(hashIndex + 1).trim() : "";
+
+  // Same-file Obsidian heading / block link (e.g. [[#Section]] or ![[#^block]])
+  if (hashIndex >= 0 && !targetPage && fragment) {
+    return toFileBackedUri(baseUri);
+  }
+
+  // Reject empty or absolute path strings to prevent path traversal
   if (
     !targetPage ||
-    page.includes("\0") ||
     path.isAbsolute(targetPage) ||
     /^[a-zA-Z]:[\\/]/.test(targetPage)
   ) {

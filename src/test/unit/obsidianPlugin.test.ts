@@ -23,6 +23,8 @@
  */
 
 import * as assert from "assert";
+import MarkdownIt = require("markdown-it");
+import wikilinksPlugin = require("../../wikilinksPlugin");
 import { MarkdownDiffProvider } from "../../markdownDiff";
 
 describe("MarkdownDiffProvider - Obsidian Plugin", () => {
@@ -164,6 +166,20 @@ graph TD
     assert.ok(
       html.includes('src="pic.png"') && html.includes('alt="Architecture Diagram"'),
       `Expected alt="Architecture Diagram", got: ${html}`,
+    );
+  });
+
+  it("should insert uriSuffix before #fragment and omit suffix for same-file heading wikilinks", () => {
+    const md = new MarkdownIt().use(wikilinksPlugin, { uriSuffix: ".md" });
+    const pageWithAnchor = md.render("[[Note#Section]]");
+    assert.ok(
+      pageWithAnchor.includes('href="Note.md#Section"'),
+      `Expected href="Note.md#Section", got: ${pageWithAnchor}`,
+    );
+    const sameFileAnchor = md.render("[[#Section]]");
+    assert.ok(
+      sameFileAnchor.includes('href="#Section"'),
+      `Expected href="#Section", got: ${sameFileAnchor}`,
     );
   });
 });
