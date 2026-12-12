@@ -57,15 +57,115 @@ function walkSourceFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+function stripCommentsPreservingLiterals(source: string): string {
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    // String and template literals
+    if (ch === "\"" || ch === "'" || ch === "`") {
+      const quote = ch;
+      out += ch;
+      i += 1;
+      while (i < source.length) {
+        const cur = source[i];
+        out += cur;
+        if (cur === "\\" && i + 1 < source.length) {
+          out += source[i + 1];
+          i += 2;
+          continue;
+        }
+        i += 1;
+        if (cur === quote) {
+          break;
+        }
+      }
+      continue;
+    }
+
+    // Line comment
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < source.length && source[i] !== "\n") {
+        i += 1;
+      }
+      out += " ";
+      continue;
+    }
+
+    // Block comment
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) {
+        i += 1;
+      }
+      i += 2;
+      out += " ";
+      continue;
+    }
+
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function decodeJsStringLiteral(raw: string): string {
+  return raw.replace(
+    /\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[bfnrtv0'"\\]|(?:\r\n|\n|\r)|.)/g,
+    (_match, seq: string) => {
+      switch (seq) {
+        case "b":
+          return "\b";
+        case "f":
+          return "\f";
+        case "n":
+          return "\n";
+        case "r":
+          return "\r";
+        case "t":
+          return "\t";
+        case "v":
+          return "\v";
+        case "0":
+          return "\0";
+        case "'":
+          return "'";
+        case '"':
+          return '"';
+        case "\\":
+          return "\\";
+        case "\n":
+        case "\r":
+        case "\r\n":
+          return "";
+        default:
+          if (seq.startsWith("x")) {
+            return String.fromCharCode(parseInt(seq.slice(1), 16));
+          }
+          if (seq.startsWith("u{")) {
+            return String.fromCodePoint(parseInt(seq.slice(2, -1), 16));
+          }
+          if (seq.startsWith("u")) {
+            return String.fromCharCode(parseInt(seq.slice(1), 16));
+          }
+          return seq;
+      }
+    },
+  );
+}
+
 function extractStaticL10nKeys(source: string): string[] {
+  const stripped = stripCommentsPreservingLiterals(source);
   const keys: string[] = [];
   // Match l10n.t("...") or l10n.t('...') including multi-line formatting
   const re = /\bl10n\.t\s*\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(source)) !== null) {
+  while ((m = re.exec(stripped)) !== null) {
     const raw = m[1] !== undefined ? m[1] : m[2];
-    const unescaped = raw.replace(/\\(['"\\])/g, "$1");
-    keys.push(unescaped);
+    keys.push(decodeJsStringLiteral(raw));
   }
   return keys;
 }
@@ -166,5 +266,19 @@ describe("l10n & package.nls synchronization", () => {
       [],
       `Missing l10n bundle entries:\n${missing.join("\n")}`,
     );
+  });
+
+  it("ignores commented l10n.t calls and decodes string escape sequences", () => {
+    const sample = [
+      "// l10n.t('Ignored line comment')",
+      "/* l10n.t(\"Ignored block comment\") */",
+      "const a = l10n.t(\"Line1\\nLine2\\t\\x41\\u3000\\u{1F600}\");",
+      "const b = l10n.t('Keep // and /* inside */ with \\'quote\\'');",
+    ].join("\n");
+
+    assert.deepStrictEqual(extractStaticL10nKeys(sample), [
+      "Line1\nLine2\tA\u3000\u{1F600}",
+      "Keep // and /* inside */ with 'quote'",
+    ]);
   });
 });

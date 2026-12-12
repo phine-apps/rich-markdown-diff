@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Rich Markdown Diff Authors
  */
 
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { MarkdownDiffProvider } from "../../markdownDiff";
 
 function buildInteractiveTestHtml(
@@ -53,6 +53,22 @@ function buildInteractiveTestHtml(
     .replace("<head>", `<head>${vscodeMock}`);
 }
 
+async function waitForWebviewReady(page: Page): Promise<void> {
+  await page.waitForFunction(() =>
+    Boolean((window as unknown as { __init_ok?: boolean }).__init_ok),
+  );
+}
+
+async function getOpenSourceMessages(
+  page: Page,
+): Promise<Array<Record<string, unknown>>> {
+  return page.evaluate(() =>
+    (
+      window as unknown as { __postedMessages: Array<Record<string, unknown>> }
+    ).__postedMessages.filter((m) => m.command === "openSource"),
+  );
+}
+
 test.describe("Webview Interactive Behavior", () => {
   let provider: MarkdownDiffProvider;
 
@@ -74,15 +90,13 @@ test.describe("Webview Interactive Behavior", () => {
       defaultViewMode: "side-by-side",
     });
     await page.setContent(splitHtml, { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(300);
+    await waitForWebviewReady(page);
 
     await page.locator("#left-content p", { hasText: "paragraph line." }).dblclick();
     await page.locator("#right-content p", { hasText: "paragraph line." }).dblclick();
-    const splitMessages = await page.evaluate(
-      () => (window as unknown as { __postedMessages: Array<Record<string, unknown>> }).__postedMessages,
-    );
-    const splitOpenMessages = splitMessages.filter((m) => m.command === "openSource");
-    expect(splitOpenMessages).toHaveLength(2);
+    await expect.poll(() => getOpenSourceMessages(page)).toHaveLength(2);
+
+    const splitOpenMessages = await getOpenSourceMessages(page);
     expect(splitOpenMessages[0]?.side).toBe("original");
     expect(typeof splitOpenMessages[0]?.line).toBe("number");
     expect(splitOpenMessages[1]?.side).toBe("modified");
@@ -97,24 +111,32 @@ test.describe("Webview Interactive Behavior", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
-    const oldMd = "# Title\n\nOld paragraph line.\n\nShared paragraph.\n";
+    const oldMd =
+      "# Title\n\nDeleted only paragraph.\n\nOld paragraph line.\n\nShared paragraph.\n";
     const newMd = "# Title\n\nNew paragraph line.\n\nShared paragraph.\n";
 
     const inlineHtml = buildInteractiveTestHtml(provider, oldMd, newMd, {
       defaultViewMode: "inline",
     });
     await page.setContent(inlineHtml, { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(300);
+    await waitForWebviewReady(page);
 
     await expect(page.locator("body")).toHaveClass(/inline-mode/);
     await page.locator("#right-content p", { hasText: "paragraph line." }).dblclick();
-    const inlineMessages = await page.evaluate(
-      () => (window as unknown as { __postedMessages: Array<Record<string, unknown>> }).__postedMessages,
-    );
-    const inlineClickMsg = inlineMessages.find((m) => m.command === "openSource");
-    expect(inlineClickMsg).toBeDefined();
-    expect(inlineClickMsg?.side).toBe("modified");
-    expect(typeof inlineClickMsg?.line).toBe("number");
+    await expect.poll(() => getOpenSourceMessages(page)).toHaveLength(1);
+
+    const deletedParagraph = page.locator("#right-content del [data-line]", {
+      hasText: "Deleted only paragraph.",
+    });
+    await expect(deletedParagraph).toBeVisible();
+    await deletedParagraph.dblclick();
+    await expect.poll(() => getOpenSourceMessages(page)).toHaveLength(2);
+
+    const inlineOpenMessages = await getOpenSourceMessages(page);
+    expect(inlineOpenMessages[0]?.side).toBe("modified");
+    expect(typeof inlineOpenMessages[0]?.line).toBe("number");
+    expect(inlineOpenMessages[1]?.side).toBe("original");
+    expect(typeof inlineOpenMessages[1]?.line).toBe("number");
 
     expect(pageErrors).toEqual([]);
   });
@@ -137,18 +159,27 @@ test.describe("Webview Interactive Behavior", () => {
       defaultFoldUnchanged: true,
     });
     await page.setContent(html, { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(300);
+    await waitForWebviewReady(page);
 
+    const leftPlaceholders = page.locator("#left-content .fold-placeholder");
+    const rightPlaceholders = page.locator("#right-content .fold-placeholder");
     const placeholders = page.locator(".fold-placeholder");
+    await expect(leftPlaceholders.first()).toBeVisible();
+    await expect(rightPlaceholders.first()).toBeVisible();
+
+    const initialLeft = await leftPlaceholders.count();
+    const initialRight = await rightPlaceholders.count();
     const initialCount = await placeholders.count();
-    expect(initialCount).toBeGreaterThan(0);
+    expect(initialLeft).toBeGreaterThan(0);
+    expect(initialRight).toBe(initialLeft);
+    expect(initialCount).toBe(initialLeft + initialRight);
 
     // Clicking a placeholder in the left pane should expand its paired placeholder too
-    await page.locator("#left-content .fold-placeholder").first().click();
-    await page.waitForTimeout(100);
+    await leftPlaceholders.first().click();
 
-    const afterCount = await placeholders.count();
-    expect(afterCount).toBeLessThan(initialCount);
+    await expect(leftPlaceholders).toHaveCount(initialLeft - 1);
+    await expect(rightPlaceholders).toHaveCount(initialRight - 1);
+    await expect(placeholders).toHaveCount(initialCount - 2);
     expect(pageErrors).toEqual([]);
   });
 
@@ -163,20 +194,37 @@ test.describe("Webview Interactive Behavior", () => {
 
     const html = buildInteractiveTestHtml(provider, oldMd, newMd);
     await page.setContent(html, { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(300);
+    await waitForWebviewReady(page);
+
+    const statusMsg = page.locator("#status-msg");
+    const selectedChange = page.locator(
+      ".selected-ins, .selected-del, .selected-mod",
+    );
+    await expect(statusMsg).toHaveText(/^Found \d+ groups$/);
 
     await page.evaluate(() => {
-      window.dispatchEvent(new MessageEvent("message", { data: { command: "nextChange" } }));
+      window.dispatchEvent(
+        new MessageEvent("message", { data: { command: "nextChange" } }),
+      );
     });
-    await page.waitForTimeout(150);
-
-    const selectedCount = await page.locator(".selected-ins, .selected-del, .selected-mod").count();
-    expect(selectedCount).toBeGreaterThan(0);
+    await expect(statusMsg).toHaveText(/^Change 1 of \d+$/);
+    await expect(selectedChange.first()).toBeVisible();
 
     await page.evaluate(() => {
-      window.dispatchEvent(new MessageEvent("message", { data: { command: "prevChange" } }));
+      window.dispatchEvent(
+        new MessageEvent("message", { data: { command: "nextChange" } }),
+      );
     });
-    await page.waitForTimeout(150);
+    await expect(statusMsg).toHaveText(/^Change 2 of \d+$/);
+    await expect(selectedChange.first()).toBeVisible();
+
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", { data: { command: "prevChange" } }),
+      );
+    });
+    await expect(statusMsg).toHaveText(/^Change 1 of \d+$/);
+    await expect(selectedChange.first()).toBeVisible();
 
     expect(pageErrors).toEqual([]);
   });
