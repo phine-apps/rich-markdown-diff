@@ -416,5 +416,48 @@ Paragraph after cards.`;
     );
     assert.ok(result.html.includes("<h2"), "Following heading must still be parsed as a heading");
   });
+
+  it("should preserve content on the opening line of a multi-line MDX block", () => {
+    const doc = [
+      '<Card title="Greeting">First line on opening tag',
+      "Second line inside card",
+      "</Card>",
+    ].join("\n");
+
+    const result = provider.computeDiff(doc, doc);
+    assert.ok(
+      result.html.includes("First line on opening tag"),
+      `Opening-line content after tag must not be dropped: ${result.html}`,
+    );
+    assert.ok(
+      result.html.includes("Second line inside card"),
+      `Subsequent inner line must be preserved: ${result.html}`,
+    );
+  });
+
+  it("should track nested same-name opening tags on the opening line of a multi-line MDX block", () => {
+    const doc = [
+      '<Card title="Outer"><Card title="Inner">',
+      "Nested body content",
+      "</Card>",
+      "</Card>",
+    ].join("\n");
+
+    const result = provider.computeDiff(doc, doc);
+    assert.ok(
+      result.html.includes("Outer") && result.html.includes("Inner"),
+      `Both outer and inner card titles must be rendered: ${result.html}`,
+    );
+    assert.ok(
+      result.html.includes("Nested body content"),
+      `Nested body content must be preserved: ${result.html}`,
+    );
+    const cardMatches = result.html.match(/class="mdx-card"/g) || [];
+    assert.strictEqual(
+      cardMatches.length,
+      2,
+      `Should render both outer and inner mdx-card elements: ${result.html}`,
+    );
+  });
 });
 

@@ -353,8 +353,18 @@ export default function mdxPlugin(md: MarkdownIt) {
     }
 
     // Check if the tag is closed on the SAME line
-    const sameLineClose = findSameLineClosing(lineText, fullTag.length, tagName);
-    if (sameLineClose) {
+    const openLineScan = scanMdxTagBalanceOnLine(
+      lineText,
+      fullTag.length,
+      1,
+      tagName,
+    );
+    if (openLineScan.closedAtZero) {
+      const sameLineClose = {
+        closeStart: openLineScan.closeStart,
+        closeEnd: openLineScan.closeEnd,
+        innerContent: lineText.slice(fullTag.length, openLineScan.closeStart),
+      };
       const afterClose = lineText.slice(sameLineClose.closeEnd).trim();
       if (afterClose.length > 0) {
         // Tag is followed by other content on the same line; delegate to inline parser
@@ -400,9 +410,12 @@ export default function mdxPlugin(md: MarkdownIt) {
     }
 
     // Multi-line block tags containing nested content (requires searching for matching closing tag </Tag>)
+    const openLineAfter = lineText.slice(fullTag.length).trim();
     let nextLine = startLine + 1;
-    let depth = 1;
-    let fence: FenceState | null = null;
+    let depth = openLineScan.endDepth;
+    let fence: FenceState | null = openLineAfter.length > 0
+      ? updateFenceState(null, openLineAfter).fence
+      : null;
     const closeTag = `</${tagName}>`;
     let closeLineBefore = "";
     let closeLineAfter = "";
@@ -456,10 +469,38 @@ export default function mdxPlugin(md: MarkdownIt) {
       state.push("paragraph_close", "p", -1);
     };
 
-    // Recursively parse inner lines as Markdown block tokens
+    // Recursively parse inner lines as Markdown block tokens.
+    // When content follows the opening tag on startLine (e.g. `<Card>Hello` or `<Card><Card>`),
+    // temporarily advance startLine's bMark past the opening tag so markdown-it tokenizes it
+    // seamlessly alongside lines [startLine + 1 .. nextLine) with accurate line mappings.
     const oldParentType = state.parentType;
     state.parentType = "block" as any;
-    state.md.block.tokenize(state, startLine + 1, nextLine);
+    if (openLineAfter.length > 0) {
+      const oldBMark = state.bMarks[startLine];
+      const oldTShift = state.tShift[startLine];
+      const oldSCount = state.sCount[startLine];
+      const rawOpenSlice = state.src.slice(pos, max);
+      const tagIdx = rawOpenSlice.indexOf(fullTag);
+      let afterPos = pos + (tagIdx >= 0 ? tagIdx : 0) + fullTag.length;
+      while (
+        afterPos < max &&
+        (state.src[afterPos] === " " || state.src[afterPos] === "\t")
+      ) {
+        afterPos++;
+      }
+      state.bMarks[startLine] = afterPos;
+      state.tShift[startLine] = 0;
+      state.sCount[startLine] = state.blkIndent;
+      try {
+        state.md.block.tokenize(state, startLine, nextLine);
+      } finally {
+        state.bMarks[startLine] = oldBMark;
+        state.tShift[startLine] = oldTShift;
+        state.sCount[startLine] = oldSCount;
+      }
+    } else {
+      state.md.block.tokenize(state, startLine + 1, nextLine);
+    }
     state.parentType = oldParentType;
 
     if (closeLineBefore.length > 0) {
