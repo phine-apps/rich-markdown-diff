@@ -454,4 +454,42 @@ Theirs line 2
     assert.ok(html.includes('src="https://webview.test/mine.png"'), html);
     assert.ok(html.includes('src="https://webview.test/theirs.png"'), html);
   });
+
+  it("should render diff3 base section with escaped label when base is present", async () => {
+    const provider = new MarkdownDiffProvider();
+    await provider.waitForReady();
+    const doc = [
+      "<<<<<<< HEAD",
+      "Mine version",
+      "||||||| base <v1>",
+      "Original ancestor text",
+      "=======",
+      "Theirs version",
+      ">>>>>>> feature",
+    ].join("\n");
+
+    const blocks = parseConflictBlocks(doc);
+    const html = renderConflictBlocks(blocks, provider);
+
+    assert.ok(html.includes('class="side-pane side-base"'), html);
+    assert.ok(html.includes("Base (base &lt;v1&gt;)"), html);
+    assert.ok(html.includes("Original ancestor text"), html);
+  });
+
+  it("should omit base pane for standard two-way conflicts", async () => {
+    const provider = new MarkdownDiffProvider();
+    await provider.waitForReady();
+    const doc = [
+      "<<<<<<< HEAD",
+      "Mine version",
+      "=======",
+      "Theirs version",
+      ">>>>>>> feature",
+    ].join("\n");
+
+    const blocks = parseConflictBlocks(doc);
+    const html = renderConflictBlocks(blocks, provider);
+
+    assert.strictEqual(html.includes('class="side-pane side-base"'), false, html);
+  });
 });
