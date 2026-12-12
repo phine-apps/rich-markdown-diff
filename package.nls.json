@@ -11,6 +11,7 @@
   "rich-markdown-diff.prevChange.title": "Previous Change",
   "rich-markdown-diff.category": "Markdown Diff",
   "rich-markdown-diff.customEditor.displayName": "Markdown Diff Preview",
+  "rich-markdown-diff.conflictResolver.displayName": "Markdown Visual Conflict Resolver",
   "rich-markdown-diff.showGutterMarkers.description": "Whether to show vertical diff markers in the gutter area.",
   "rich-markdown-diff.showGitBlame.description": "Whether to load Git Blame metadata for the compared files.",
   "rich-markdown-diff.lineHoverDelay.description": "The delay in milliseconds before showing Git Blame and Quick Edit indicators on hover.",
