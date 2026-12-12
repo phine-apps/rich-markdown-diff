@@ -54,7 +54,15 @@ function sanitizeLoneSurrogates(input: string): string {
 
 function createHref(pageName: string, uriSuffix: string): string | null {
   try {
-    return `${encodeURI(sanitizeLoneSurrogates(pageName))}${uriSuffix}`;
+    const safePage = sanitizeLoneSurrogates(pageName);
+    const hashIndex = safePage.indexOf("#");
+    if (hashIndex >= 0) {
+      const basePart = safePage.slice(0, hashIndex);
+      const fragmentPart = safePage.slice(hashIndex);
+      const suffix = basePart ? uriSuffix : "";
+      return `${encodeURI(basePart)}${suffix}${encodeURI(fragmentPart)}`;
+    }
+    return `${encodeURI(safePage)}${uriSuffix}`;
   } catch {
     return null;
   }

@@ -347,7 +347,7 @@ export async function prepareExportHtml(
     return out;
   };
 
-  const uriRegex = /(?:src=["']([^"']+)["']|url\((['"]?)([^'")]+)\2\))/gi;
+  const uriRegex = /(?:(?<=\s)src=["']([^"']+)["']|url\((['"]?)([^'")]+)\2\))/gi;
   const matches: string[] = [];
   transformOutsideCodeBlocks(html, (segment) => {
     uriRegex.lastIndex = 0;
@@ -368,7 +368,7 @@ export async function prepareExportHtml(
   for (const uri of uniqueUris) {
     // Check if this is a KaTeX font file that can be replaced by KaTeX CDN or inlined
     if (uri.includes("/media/katex/fonts/")) {
-      const fontFilename = path.basename(uri.split("?")[0]);
+      const fontFilename = path.basename(uri.split(/[?#]/)[0]);
       if (fontFilename) {
         // Replace with CDN font URL
         uriToDataMap.set(uri, `${katexFontCdnBase}/${fontFilename}`);
@@ -406,7 +406,7 @@ export async function prepareExportHtml(
   // Replace URIs specifically within src attributes and CSS url() expressions outside code blocks
   html = transformOutsideCodeBlocks(html, (segment) =>
     segment.replace(
-      /(src=["'])([^"']+)(["'])|url\((['"]?)([^'")]+)\4\)/gi,
+      /(?<=\s)(src=["'])([^"']+)(["'])|url\((['"]?)([^'")]+)\4\)/gi,
       (fullMatch, srcPrefix, srcVal, srcSuffix, quote, urlVal) => {
         if (srcVal) {
           const replacement = uriToDataMap.get(srcVal);
