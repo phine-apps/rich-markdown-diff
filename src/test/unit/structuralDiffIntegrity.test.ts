@@ -819,5 +819,26 @@ describe("Structural Diff HTML Integrity", () => {
         `cleanupCheckboxArtifacts took ${elapsed.toFixed(1)}ms on adversarial payload (expected linear time < 1000ms)`,
       );
     });
+
+    it("enforces tag-name boundaries for <pre and <table in replaceComplexBlocksWithTokens", () => {
+      const preRes = replaceComplexBlocksWithTokens(
+        "<preview>hello</preview><pre><code>x</code></pre>",
+      );
+      assert.ok(
+        preRes.html.startsWith("<preview>hello</preview>"),
+        `<preview> must not be swallowed into CODEBLOCK token: ${JSON.stringify(preRes)}`,
+      );
+      assert.deepStrictEqual(Object.values(preRes.tokens), ["<pre><code>x</code></pre>"]);
+
+      const tableRes = replaceComplexBlocksWithTokens(
+        "<table-caption>cap</table-caption><table><tr><td>1</td></tr></table>",
+        { tokenizeListContainers: false },
+      );
+      assert.ok(
+        tableRes.html.startsWith("<table-caption>cap</table-caption>"),
+        `<table-caption> must not be swallowed into TABLE token: ${JSON.stringify(tableRes)}`,
+      );
+      assert.deepStrictEqual(Object.values(tableRes.tokens), ["<table><tr><td>1</td></tr></table>"]);
+    });
   });
 });

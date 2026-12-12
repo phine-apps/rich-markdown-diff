@@ -259,4 +259,50 @@ theme: gaia
       `section { background-image: url('https://example.test/a\\\\b\\'c\\a d'); }`,
     );
   });
+
+  it("should preserve parentheses inside quoted CSS url() paths in resolveCssUrls", () => {
+    const doubleQuoted = `section { background-image: url("images/diagram (1).png"); }`;
+    assert.strictEqual(
+      resolveCssUrls(doubleQuoted, (src) => `https://cdn.example/${src}`),
+      `section { background-image: url('https://cdn.example/images/diagram (1).png'); }`,
+    );
+
+    const singleQuoted = `section { background-image: url('images/diagram (2).png'); }`;
+    assert.strictEqual(
+      resolveCssUrls(singleQuoted, (src) => `https://cdn.example/${src}`),
+      `section { background-image: url('https://cdn.example/images/diagram (2).png'); }`,
+    );
+
+    const externalWithParens = `section { background-image: url("https://cdn.example/a (1).png"); }`;
+    assert.strictEqual(
+      resolveCssUrls(externalWithParens, (src) => `resolved:${src}`),
+      externalWithParens,
+    );
+  });
+
+  it("should invoke scaleSlides() when switching from split view to inline view in webview template", () => {
+    const html = provider.getWebviewContent(
+      '<div class="marp"><div class="marpit"><section><h1>Slide 1</h1></section></div></div>',
+      "",
+      "",
+      "",
+      "",
+      "Original",
+      "Modified",
+      "",
+      {},
+      "section { color: black; }",
+    );
+    const toggleInlineMatch = html.match(/const toggleInline = \(\) => \{[\s\S]*?\n\s{8}\};/);
+    assert.ok(toggleInlineMatch, "toggleInline function should be present in webview HTML");
+    const body = toggleInlineMatch[0];
+    // scaleSlides() must be called outside the split-only else branch so inline mode also rescales slides
+    const elseIdx = body.indexOf("} else {");
+    const afterElseCloseIdx = body.indexOf("cleanupGhosts();", elseIdx);
+    const afterIfElse = body.slice(afterElseCloseIdx);
+    assert.ok(
+      /\}\s*\n\s*scaleSlides\(\);/.test(afterIfElse),
+      `scaleSlides() must run for both inline and split view transitions: ${body}`,
+    );
+  });
 });

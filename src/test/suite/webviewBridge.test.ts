@@ -282,6 +282,22 @@ describe("Webview Bridge Integration Tests", () => {
 
         const afterActive = vscode.window.activeTextEditor?.document.uri.toString();
         assert.strictEqual(afterActive, beforeActive, "Blocked openLink must not change active editor");
+
+        // Protocol-relative URLs (//example.com/path) must be opened externally as https:
+        const openedExternalUris: string[] = [];
+        const originalOpenExternal = vscode.env.openExternal;
+        try {
+            (vscode.env as unknown as { openExternal: (target: vscode.Uri) => Thenable<boolean> }).openExternal =
+                async (target: vscode.Uri) => {
+                    openedExternalUris.push(target.toString());
+                    return true;
+                };
+            await listener!({ command: "openLink", href: "//example.com/docs/guide", side: "modified" });
+        } finally {
+            (vscode.env as unknown as { openExternal: typeof originalOpenExternal }).openExternal =
+                originalOpenExternal;
+        }
+        assert.deepStrictEqual(openedExternalUris, ["https://example.com/docs/guide"]);
         disposable.dispose();
     });
 

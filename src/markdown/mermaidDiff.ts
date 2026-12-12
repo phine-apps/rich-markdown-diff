@@ -387,6 +387,14 @@ export function parseMermaidNodes(code: string): Map<string, MermaidNode> {
     while ((match = nodeRegex.exec(lineForNodes)) !== null) {
       const id = match[1];
       if (
+        (id === "o" || id === "x") &&
+        match[0] === id &&
+        (/^(?:--+|==+|-\.)/.test(lineForNodes.slice(match.index + match[0].length)) ||
+          /(?:--+|==+|-\.)$/.test(lineForNodes.slice(0, match.index)))
+      ) {
+        continue;
+      }
+      if (
         [
           "graph",
           "flowchart",

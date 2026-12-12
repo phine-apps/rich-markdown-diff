@@ -182,19 +182,23 @@ export function resolveCssUrls(
     return css;
   }
 
-  return css.replace(/url\(['"]?(.*?)['"]?\)/gi, (match, src) => {
-    const trimmed = typeof src === "string" ? src.trim() : "";
-    if (trimmed && !/^(?:data:|https?:|\/\/|#)/i.test(trimmed)) {
-      const resolved = imageResolver(trimmed);
-      const escaped = resolved
-        .replace(/\\/g, "\\\\")
-        .replace(/'/g, "\\'")
-        .replace(/\r/g, "\\d ")
-        .replace(/\n/g, "\\a ");
-      return `url('${escaped}')`;
-    }
-    return match;
-  });
+  return css.replace(
+    /url\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|((?:\\.|[^\\)'"\s])+))\s*\)/gi,
+    (match, dqSrc, sqSrc, unquotedSrc) => {
+      const src = dqSrc ?? sqSrc ?? unquotedSrc ?? "";
+      const trimmed = typeof src === "string" ? src.trim() : "";
+      if (trimmed && !/^(?:data:|https?:|\/\/|#)/i.test(trimmed)) {
+        const resolved = imageResolver(trimmed);
+        const escaped = resolved
+          .replace(/\\/g, "\\\\")
+          .replace(/'/g, "\\'")
+          .replace(/\r/g, "\\d ")
+          .replace(/\n/g, "\\a ");
+        return `url('${escaped}')`;
+      }
+      return match;
+    },
+  );
 }
 
 function scanQuotedCssString(css: string, start: number): number {
