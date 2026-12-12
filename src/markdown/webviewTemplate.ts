@@ -5199,6 +5199,10 @@ export function getWebviewContent(
               '  padding-right: 1px;',
               '  box-sizing: border-box;',
               '}',
+              '.node .label[style*="color"] foreignObject div, .node .label[style*="color"] .nodeLabel, .node .label[style*="color"] .nodeLabel p, .node .label[style*="color"] text, .node .label[style*="color"] tspan {',
+              '  color: inherit !important;',
+              '  fill: currentColor !important;',
+              '}',
             ].join('\\n'),
           };
         };
@@ -5238,13 +5242,38 @@ export function getWebviewContent(
             return;
           }
 
+          const adaptMermaidDiffColorsForTheme = (source, darkMode) => {
+            if (darkMode) {
+              return source;
+            }
+            const markerIdx = source.indexOf('%% Dynamic Diff Styles (');
+            if (markerIdx === -1) {
+              return source;
+            }
+            const body = source.slice(0, markerIdx);
+            const diffStyles = source
+              .slice(markerIdx)
+              .replace(/#132a1c/gi, '#dafbe1')
+              .replace(/#22c55e/gi, '#1a7f37')
+              .replace(/#4ade80/gi, '#116329')
+              .replace(/#2c1214/gi, '#ffebe9')
+              .replace(/#ef4444/gi, '#cf222e')
+              .replace(/#f87171/gi, '#82071e')
+              .replace(/#2e2305/gi, '#fff8c5')
+              .replace(/#f59e0b/gi, '#bf8700')
+              .replace(/#fbbf24/gi, '#7d4e00');
+            return body + diffStyles;
+          };
+
+          const darkMode = isDarkTheme();
           const renderJobs = mermaidBlocks.map((el, index) => {
-            const original = el.getAttribute('data-original-content');
-            if (!original) {
+            const rawOriginal = el.getAttribute('data-original-content');
+            if (!rawOriginal) {
               return Promise.resolve();
             }
 
             el.removeAttribute('data-processed');
+            const original = adaptMermaidDiffColorsForTheme(rawOriginal, darkMode);
 
             return Promise.resolve(
               mermaid.render('rich-markdown-diff-mermaid-' + Date.now() + '-' + index, original),

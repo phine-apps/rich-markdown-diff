@@ -7,7 +7,33 @@
 export interface MermaidDiffOptions {
   insertedColor?: string;
   deletedColor?: string;
+  theme?: "dark" | "light";
 }
+
+export const MERMAID_DIFF_PALETTES = {
+  dark: {
+    insFill: "#132a1c",
+    insStroke: "#22c55e",
+    insText: "#4ade80",
+    delFill: "#2c1214",
+    delStroke: "#ef4444",
+    delText: "#f87171",
+    modFill: "#2e2305",
+    modStroke: "#f59e0b",
+    modText: "#fbbf24",
+  },
+  light: {
+    insFill: "#dafbe1",
+    insStroke: "#1a7f37",
+    insText: "#116329",
+    delFill: "#ffebe9",
+    delStroke: "#cf222e",
+    delText: "#82071e",
+    modFill: "#fff8c5",
+    modStroke: "#bf8700",
+    modText: "#7d4e00",
+  },
+} as const;
 
 export interface MermaidNode {
   id: string;
@@ -36,7 +62,17 @@ export function stripMermaidComment(line: string): string {
     if (c === '"' && !inSingleQuote) {
       inDoubleQuote = !inDoubleQuote;
     } else if (c === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
+      if (inSingleQuote) {
+        inSingleQuote = false;
+      } else {
+        // Only treat `'` as a single-quoted string opener when it is not an apostrophe
+        // attached to an alphanumeric character (e.g. User's, Users') AND has a closing `'`.
+        const prevChar = i > 0 ? line[i - 1] : "";
+        const isApostrophe = /[\p{L}\p{N}]/u.test(prevChar);
+        if (!isApostrophe && line.indexOf("'", i + 1) !== -1) {
+          inSingleQuote = true;
+        }
+      }
     } else if (
       !inDoubleQuote &&
       !inSingleQuote &&
@@ -102,21 +138,34 @@ export function stripMermaidEdgeLabels(line: string): string {
 }
 
 /**
+ * Returns the Mermaid diagram lines with any leading YAML frontmatter (`--- ... ---`) removed.
+ */
+function getMermaidContentLines(code: string): string[] {
+  const lines = code.split(/\r?\n/);
+  let idx = 0;
+  while (idx < lines.length && !stripMermaidComment(lines[idx]).trim()) {
+    idx++;
+  }
+  if (idx < lines.length && stripMermaidComment(lines[idx]).trim() === "---") {
+    for (let j = idx + 1; j < lines.length; j++) {
+      if (stripMermaidComment(lines[j]).trim() === "---") {
+        return lines.slice(j + 1);
+      }
+    }
+    // Unclosed frontmatter block
+    return [];
+  }
+  return lines;
+}
+
+/**
  * Checks if the given Mermaid code is a Flowchart / Graph diagram.
  */
 export function isFlowchartMermaid(code: string): boolean {
-  const lines = code.split(/\r?\n/);
-  let inFrontmatter = false;
+  const lines = getMermaidContentLines(code);
   for (const line of lines) {
     const trimmed = stripMermaidComment(line).trim();
     if (!trimmed) {
-      continue;
-    }
-    if (trimmed === "---") {
-      inFrontmatter = !inFrontmatter;
-      continue;
-    }
-    if (inFrontmatter) {
       continue;
     }
     return /^(?:graph|flowchart)\b/i.test(trimmed);
@@ -129,18 +178,20 @@ export function isFlowchartMermaid(code: string): boolean {
  */
 export function parseMermaidEdges(code: string): MermaidEdge[] {
   const edges: MermaidEdge[] = [];
-  const lines = code.split(/\r?\n/);
+  const lines = getMermaidContentLines(code);
 
+  const shapeInner = (closeChar: string) =>
+    `(?:[^"'${closeChar}]|"[^"]*"|(?<![\\p{L}\\p{N}])'[^']*'|(?<=[\\p{L}\\p{N}])')*`;
   const SHAPE_GROUP = `(?:` +
-    `\\{\\{(?:[^"'}]|"[^"]*"|'[^']*')*\\}\\}|` +
-    `\\[\\((?:[^"')]|"[^"]*"|'[^']*')*\\)\\]|` +
-    `\\(\\[(?:[^"'\\]]|"[^"]*"|'[^']*')*\\]\\)|` +
-    `\\[\\[(?:[^"'\\]]|"[^"]*"|'[^']*')*\\]\\]|` +
-    `\\(\\((?:[^"')]|"[^"]*"|'[^']*')*\\)\\)|` +
-    `\\[(?:[^"'\\]]|"[^"]*"|'[^']*')*\\]|` +
-    `\\((?:[^"')]|"[^"]*"|'[^']*')*\\)|` +
-    `\\{(?:[^"'}]|"[^"]*"|'[^']*')*\\}|` +
-    `>(?:[^"'\\]]|"[^"]*"|'[^']*')*\\]` +
+    `\\{\\{${shapeInner("}")}\\}\\}|` +
+    `\\[\\(${shapeInner(")")}\\)\\]|` +
+    `\\(\\[${shapeInner("\\]")}\\]\\)|` +
+    `\\[\\[${shapeInner("\\]")}\\]\\]|` +
+    `\\(\\(${shapeInner(")")}\\)\\)|` +
+    `\\[${shapeInner("\\]")}\\]|` +
+    `\\(${shapeInner(")")}\\)|` +
+    `\\{${shapeInner("}")}\\}|` +
+    `>${shapeInner("\\]")}\\]` +
   `)?`;
   const CLASS_ATTACHMENT = `(?::::[a-zA-Z0-9_-]+)?`;
   const ARROWS = `(~~~+|--+>|---+|==+>|===+|-\\.+->|-\\.-|<-->|<==>|<-+\\.->|<-+\\.-|<--|--o|--x|o--o|x--x|o--+>|x--+>)`;
@@ -221,15 +272,25 @@ export function parseMermaidEdges(code: string): MermaidEdge[] {
     const len = trimmed.length;
 
     while (pos < len) {
-      pos = skipHorizontalWs(trimmed, pos);
+      while (
+        pos < len &&
+        (trimmed[pos] === " " || trimmed[pos] === "\t" || trimmed[pos] === ";")
+      ) {
+        pos++;
+      }
       if (pos >= len) {
         break;
       }
 
       let leftGroup = readNodeGroup(trimmed, pos);
       if (!leftGroup) {
-        // Advance past the current non-whitespace token to keep scanning in O(N)
-        while (pos < len && trimmed[pos] !== " " && trimmed[pos] !== "\t") {
+        // Advance past the current non-whitespace token (stopping at `;` statement separators) in O(N)
+        while (
+          pos < len &&
+          trimmed[pos] !== " " &&
+          trimmed[pos] !== "\t" &&
+          trimmed[pos] !== ";"
+        ) {
           pos++;
         }
         continue;
@@ -289,7 +350,7 @@ export function parseMermaidEdges(code: string): MermaidEdge[] {
  */
 export function parseMermaidNodes(code: string): Map<string, MermaidNode> {
   const nodes = new Map<string, MermaidNode>();
-  const lines = code.split(/\r?\n/);
+  const lines = getMermaidContentLines(code);
 
   for (const line of lines) {
     const cleanLine = stripMermaidComment(line);
@@ -379,15 +440,16 @@ export function computeMermaidDiffPair(
   newCode: string,
   options: MermaidDiffOptions = {}
 ): MermaidDiffPair {
-  const insFill = options.insertedColor || "#132a1c";
-  const insStroke = "#22c55e";
-  const insText = "#4ade80";
-  const delFill = options.deletedColor || "#2c1214";
-  const delStroke = "#ef4444";
-  const delText = "#f87171";
-  const modFill = "#2e2305";
-  const modStroke = "#f59e0b";
-  const modText = "#fbbf24";
+  const palette = MERMAID_DIFF_PALETTES[options.theme === "light" ? "light" : "dark"];
+  const insFill = options.insertedColor || palette.insFill;
+  const insStroke = palette.insStroke;
+  const insText = palette.insText;
+  const delFill = options.deletedColor || palette.delFill;
+  const delStroke = palette.delStroke;
+  const delText = palette.delText;
+  const modFill = palette.modFill;
+  const modStroke = palette.modStroke;
+  const modText = palette.modText;
 
   const oldIsEmpty = oldCode.trim().length === 0;
   const newIsEmpty = newCode.trim().length === 0;
