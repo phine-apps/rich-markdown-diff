@@ -40,11 +40,21 @@ export class ConflictEditorProvider implements vscode.CustomTextEditorProvider {
     webviewPanel: vscode.WebviewPanel,
     _token: vscode.CancellationToken
   ): Promise<void> {
+    const localResourceRoots: vscode.Uri[] = [
+      vscode.Uri.joinPath(this.context.extensionUri, "media"),
+    ];
+    if (document.uri.scheme === "file") {
+      localResourceRoots.push(vscode.Uri.joinPath(document.uri, ".."));
+    }
+    if (vscode.workspace.workspaceFolders) {
+      localResourceRoots.push(
+        ...vscode.workspace.workspaceFolders.map((folder) => folder.uri),
+      );
+    }
+
     webviewPanel.webview.options = {
       enableScripts: true,
-      localResourceRoots: [
-        vscode.Uri.joinPath(this.context.extensionUri, "media"),
-      ],
+      localResourceRoots,
     };
 
     // [SEC-01] Generate a per-session nonce for CSP (same approach as webviewTemplate.ts)
@@ -61,6 +71,40 @@ export class ConflictEditorProvider implements vscode.CustomTextEditorProvider {
     let isResolving = false;
     let updateGeneration = 0;
 
+    const imageResolver = (src: string): string => {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith("//")) {
+        return src;
+      }
+      try {
+        const suffixIdx = src.search(/[?#]/);
+        const rawPath = suffixIdx >= 0 ? src.slice(0, suffixIdx) : src;
+        const suffix = suffixIdx >= 0 ? src.slice(suffixIdx) : "";
+        if (!rawPath) {
+          return src;
+        }
+        let decodedPath = rawPath;
+        try {
+          decodedPath = decodeURIComponent(rawPath);
+        } catch {
+          // Keep rawPath on malformed percent-encoding
+        }
+        let resolvedUri: vscode.Uri;
+        if (decodedPath.startsWith("/")) {
+          const workspaceFolder =
+            vscode.workspace.getWorkspaceFolder(document.uri) ??
+            vscode.workspace.workspaceFolders?.[0];
+          resolvedUri = workspaceFolder
+            ? vscode.Uri.joinPath(workspaceFolder.uri, decodedPath.replace(/^\/+/, ""))
+            : vscode.Uri.file(decodedPath);
+        } else {
+          resolvedUri = vscode.Uri.joinPath(document.uri, "..", decodedPath);
+        }
+        return webviewPanel.webview.asWebviewUri(resolvedUri).toString() + suffix;
+      } catch {
+        return src;
+      }
+    };
+
     const sendUpdate = async () => {
       const generation = ++updateGeneration;
       await this.diffProvider.waitForReady();
@@ -70,7 +114,7 @@ export class ConflictEditorProvider implements vscode.CustomTextEditorProvider {
       const text = document.getText();
       const documentVersion = document.version;
       const blocks = parseConflictBlocks(text);
-      const content = this.renderBlocksContent(blocks);
+      const content = this.renderBlocksContent(blocks, imageResolver);
       webviewPanel.webview.postMessage({
         command: "update",
         content,
@@ -176,7 +220,10 @@ export class ConflictEditorProvider implements vscode.CustomTextEditorProvider {
    * Renders blocks to an HTML string for injection into #content via postMessage.
    * Does NOT include <html>/<head>/<body> wrappers.
    */
-  public renderBlocksContent(blocks: DocBlock[]): string {
-    return renderConflictBlocks(blocks, this.diffProvider);
+  public renderBlocksContent(
+    blocks: DocBlock[],
+    imageResolver?: (src: string) => string,
+  ): string {
+    return renderConflictBlocks(blocks, this.diffProvider, imageResolver);
   }
 }

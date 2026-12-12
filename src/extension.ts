@@ -2326,12 +2326,8 @@ async function showTwoFilesDiff(
     async () => ({
       originalUri,
       modifiedUri,
-      leftLabel: originalUri
-        ? path.basename(originalUri.fsPath)
-        : l10n.t("Empty"),
-      rightLabel: modifiedUri
-        ? path.basename(modifiedUri.fsPath)
-        : l10n.t("Empty"),
+      leftLabel: minimalPaths.left,
+      rightLabel: minimalPaths.right,
       watchUris: [originalUri, modifiedUri].filter(
         (uri): uri is vscode.Uri => !!uri && uri.scheme === "file",
       ),
@@ -2511,4 +2507,7 @@ export async function resolveWikilinkUri(
   return undefined;
 }
 
-export function deactivate() { }
+export function deactivate() {
+  runtimeDiagnosticsChannel?.dispose();
+  runtimeDiagnosticsChannel = undefined;
+}
