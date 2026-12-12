@@ -5,7 +5,10 @@ import {
   parseMermaidNodes,
   parseMermaidEdges,
   isFlowchartMermaid,
+  stripMermaidComment,
+  MERMAID_DIFF_PALETTES,
 } from "../../markdown/mermaidDiff";
+import { getWebviewContent } from "../../markdown/webviewTemplate";
 
 describe("Mermaid Semantic Diff", () => {
   it("should parse nodes correctly", () => {
@@ -552,6 +555,116 @@ graph TD
         ["A", "B"],
         ["B", "C"],
       ],
+    );
+  });
+
+  it("should ignore YAML frontmatter in parseMermaidNodes, parseMermaidEdges, and computeMermaidDiffPair", () => {
+    const oldCode = [
+      "---",
+      "config:",
+      "  theme: dark",
+      "---",
+      "flowchart TD",
+      "  A[Start] --> B[End]",
+    ].join("\n");
+    const newCode = [
+      "---",
+      "config:",
+      "  theme: forest",
+      "---",
+      "flowchart TD",
+      "  A[Start] --> B[End]",
+    ].join("\n");
+
+    const oldNodes = parseMermaidNodes(oldCode);
+    const newNodes = parseMermaidNodes(newCode);
+    assert.deepStrictEqual(Array.from(oldNodes.keys()).sort(), ["A", "B"]);
+    assert.deepStrictEqual(Array.from(newNodes.keys()).sort(), ["A", "B"]);
+
+    const oldEdges = parseMermaidEdges(oldCode);
+    assert.strictEqual(oldEdges.length, 1);
+
+    const { oldMermaid, newMermaid } = computeMermaidDiffPair(oldCode, newCode);
+    assert.strictEqual(
+      oldMermaid.includes("style dark"),
+      false,
+      `Frontmatter keys must not produce style directives: ${oldMermaid}`,
+    );
+    assert.strictEqual(
+      newMermaid.includes("style forest"),
+      false,
+      `Frontmatter keys must not produce style directives: ${newMermaid}`,
+    );
+  });
+
+  it("should strip trailing %% comments even when unquoted node labels contain apostrophes", () => {
+    const line = "A[User's Profile] --> B %% X --> Y";
+    assert.strictEqual(stripMermaidComment(line).trim(), "A[User's Profile] --> B");
+
+    // Quoted strings containing %% should still be preserved
+    const quoted = "A['50%% off'] --> B %% real comment";
+    assert.strictEqual(stripMermaidComment(quoted).trim(), "A['50%% off'] --> B");
+
+    const code = [
+      "flowchart TD",
+      "  A[User's Profile] --> B[Users' Settings] %% X --> Y",
+    ].join("\n");
+    const nodes = parseMermaidNodes(code);
+    assert.deepStrictEqual(Array.from(nodes.keys()).sort(), ["A", "B"]);
+    const edges = parseMermaidEdges(code);
+    assert.strictEqual(edges.length, 1);
+    assert.strictEqual(edges[0].from, "A");
+    assert.strictEqual(edges[0].to, "B");
+  });
+
+  it("should parse semicolon-separated edges without spaces after semicolons", () => {
+    const oldCode = "flowchart TD\n  A --> B;C --> D";
+    const newCode = "flowchart TD\n  A --> B;C --> E";
+
+    const oldEdges = parseMermaidEdges(oldCode);
+    assert.deepStrictEqual(
+      oldEdges.map((e) => [e.from, e.to]),
+      [
+        ["A", "B"],
+        ["C", "D"],
+      ],
+    );
+
+    const { oldMermaid, newMermaid } = computeMermaidDiffPair(oldCode, newCode);
+    assert.ok(oldMermaid.includes("linkStyle 1 stroke:#ef4444"), oldMermaid);
+    assert.ok(newMermaid.includes("linkStyle 1 stroke:#22c55e"), newMermaid);
+  });
+
+  it("should support light-theme palette in computeMermaidDiffPair and adapt colors in webviewTemplate", () => {
+    const oldCode = "flowchart TD\n  A[Old] --> B";
+    const newCode = "flowchart TD\n  A[New] --> B\n  B --> C";
+
+    const { oldMermaid, newMermaid } = computeMermaidDiffPair(oldCode, newCode, {
+      theme: "light",
+    });
+    assert.ok(
+      oldMermaid.includes(`style A fill:${MERMAID_DIFF_PALETTES.light.modFill}`),
+      oldMermaid,
+    );
+    assert.ok(
+      newMermaid.includes(`style C fill:${MERMAID_DIFF_PALETTES.light.insFill}`),
+      newMermaid,
+    );
+
+    const html = getWebviewContent(
+      '<div class="mermaid"></div>',
+      "",
+      "",
+      "",
+      "",
+    );
+    assert.ok(
+      html.includes("adaptMermaidDiffColorsForTheme"),
+      "Webview template should adapt Mermaid diff colors for light theme",
+    );
+    assert.ok(
+      html.includes('.node .label[style*="color"] .nodeLabel p'),
+      "Webview themeCSS should allow diff-styled Mermaid nodes to inherit their explicit label color",
     );
   });
 });
