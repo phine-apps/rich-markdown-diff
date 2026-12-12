@@ -430,4 +430,28 @@ Theirs line 2
     assert.ok(shellHtml.includes(".conflict-diff-preview ins"), "Shell HTML should style inserted diff preview elements");
     assert.ok(shellHtml.includes(".conflict-diff-preview del"), "Shell HTML should style deleted diff preview elements");
   });
+
+  it("should resolve relative image paths in common and conflict blocks when imageResolver is provided", async () => {
+    const provider = new MarkdownDiffProvider();
+    await provider.waitForReady();
+    const doc = [
+      "![common](./common.png)",
+      "<<<<<<< HEAD",
+      "![mine](./mine.png)",
+      "=======",
+      "![theirs](./theirs.png)",
+      ">>>>>>> feature",
+    ].join("\n");
+
+    const blocks = parseConflictBlocks(doc);
+    const html = renderConflictBlocks(
+      blocks,
+      provider,
+      (src) => `https://webview.test/${src.replace(/^\.\//, "")}`,
+    );
+
+    assert.ok(html.includes('src="https://webview.test/common.png"'), html);
+    assert.ok(html.includes('src="https://webview.test/mine.png"'), html);
+    assert.ok(html.includes('src="https://webview.test/theirs.png"'), html);
+  });
 });
