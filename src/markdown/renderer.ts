@@ -93,8 +93,9 @@ function configureRules(md: MarkdownIt) {
   md.renderer.rules.fence = (tokens, idx, options, env, self) => {
     const token = tokens[idx];
     const info = token.info ? md.utils.unescapeAll(token.info).trim() : "";
+    const lang = info.split(/\s+/)[0]?.toLowerCase();
 
-    if (info === "mermaid") {
+    if (lang === "mermaid") {
       const escapedContent = escapeHtml(token.content);
       const attrs = self.renderAttrs(token);
       return `<div class="mermaid"${attrs} data-original-content="${escapedContent}">\n${escapedContent}\n</div>`;
