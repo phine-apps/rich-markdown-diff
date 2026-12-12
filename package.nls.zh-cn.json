@@ -13,5 +13,13 @@
   "rich-markdown-diff.customEditor.displayName": "Markdown 差异预览",
   "rich-markdown-diff.showGutterMarkers.description": "是否在装订线区域显示垂直差分标记。",
   "rich-markdown-diff.showGitBlame.description": "是否为比较的文件加载 Git Blame 元数据。",
-  "rich-markdown-diff.lineHoverDelay.description": "悬停后显示 Git Blame 和快速编辑指示器前的延迟时间（毫秒）。"
+  "rich-markdown-diff.lineHoverDelay.description": "悬停后显示 Git Blame 和快速编辑指示器前的延迟时间（毫秒）。",
+  "rich-markdown-diff.exportHtml.title": "将差异导出为 HTML",
+  "rich-markdown-diff.insertedColor.description": "新增差异元素的自定义背景色（例如 #e6ffec 或 rgba(46,160,67,0.15)）。",
+  "rich-markdown-diff.deletedColor.description": "删除差异元素的自定义背景色（例如 #ffeef0 或 rgba(248,81,73,0.15)）。",
+  "rich-markdown-diff.defaultViewMode.description": "打开差异面板时的默认布局视图模式（side-by-side 或 inline）。",
+  "rich-markdown-diff.defaultFoldUnchanged.description": "打开差异面板时是否默认折叠未更改的内容块。",
+  "rich-markdown-diff.doubleClickAction.description": "在渲染的差异视图中双击时打开的内容。",
+  "rich-markdown-diff.doubleClickAction.openSource": "被点击一侧的文件，并定位到所点击的内容块。",
+  "rich-markdown-diff.doubleClickAction.openModifiedBeside": "无论点击哪一侧，都在差异视图旁以文本编辑器打开修改后的文件并定位到所点击的内容块。即使 workbench.editorAssociations 将 Markdown 映射为预览，也会以文本模式打开，方便使用评论线程等文本编辑器功能。"
 }
