@@ -329,7 +329,7 @@
       },
       {
         "viewType": "rich-markdown-diff.conflictResolver",
-        "displayName": "Markdown Visual Conflict Resolver",
+        "displayName": "%rich-markdown-diff.conflictResolver.displayName%",
         "selector": [
           {
             "filenamePattern": "*.md"
