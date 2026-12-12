@@ -68,15 +68,16 @@ export function diffTables(
     }));
   } else {
     colMapping = alignColumns(oldTable.headers, newTable.headers);
-    const maxHeaderCols = Math.max(
-      oldTable.headers.length,
-      newTable.headers.length,
+    const extraOldStart = oldTable.headers.length;
+    const extraNewStart = newTable.headers.length;
+    const extraCount = Math.max(
+      maxOldCols - extraOldStart,
+      maxNewCols - extraNewStart,
     );
-    const extraCols = Math.max(maxOldCols, maxNewCols);
-    for (let idx = maxHeaderCols; idx < extraCols; idx++) {
+    for (let offset = 0; offset < extraCount; offset++) {
       colMapping.push({
-        oldIdx: idx < maxOldCols ? idx : null,
-        newIdx: idx < maxNewCols ? idx : null,
+        oldIdx: extraOldStart + offset < maxOldCols ? extraOldStart + offset : null,
+        newIdx: extraNewStart + offset < maxNewCols ? extraNewStart + offset : null,
       });
     }
   }

@@ -517,5 +517,19 @@ graph TD
     assert.strictEqual(seqToFlow.newMermaid, flowchartCode);
     assert.ok(!seqToFlow.oldMermaid.includes("style "), "sequenceDiagram must not receive flowchart style statements");
   });
+
+  it("should detect node label changes when bare node ID appears before explicit label definition", () => {
+    const oldCode = `graph TD\n  A --> B\n  A[Old Label]`;
+    const newCode = `graph TD\n  A --> B\n  A[New Label]`;
+
+    const oldNodes = parseMermaidNodes(oldCode);
+    const newNodes = parseMermaidNodes(newCode);
+    assert.strictEqual(oldNodes.get("A")?.label, "Old Label");
+    assert.strictEqual(newNodes.get("A")?.label, "New Label");
+
+    const { oldMermaid, newMermaid } = computeMermaidDiffPair(oldCode, newCode);
+    assert.ok(oldMermaid.includes("style A "), `Original diagram should highlight modified node A: ${oldMermaid}`);
+    assert.ok(newMermaid.includes("style A "), `Modified diagram should highlight modified node A: ${newMermaid}`);
+  });
 });
 

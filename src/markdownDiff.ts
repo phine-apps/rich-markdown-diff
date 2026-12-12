@@ -504,16 +504,20 @@ export class MarkdownDiffProvider {
 
       const renderedOld = sanitizeHtml(this.md.render(oldMatter.content, envOld));
       const renderedNew = sanitizeHtml(this.md.render(newMatter.content, envNew));
-      const { diff: diffHtml } = executeWithFullPipeline(
-        renderedOld,
-        renderedNew,
-        execute,
-        {},
-        {
-          tokenizeListContainers: options.tokenizeListContainers,
-        },
-      );
-      bodyDiffHtml = diffHtml;
+      if (renderedOld === renderedNew) {
+        bodyDiffHtml = renderedNew;
+      } else {
+        const { diff: diffHtml } = executeWithFullPipeline(
+          renderedOld,
+          renderedNew,
+          execute,
+          {},
+          {
+            tokenizeListContainers: options.tokenizeListContainers,
+          },
+        );
+        bodyDiffHtml = diffHtml;
+      }
     }
 
     // 2. Render Frontmatter Diff
@@ -567,7 +571,51 @@ export class MarkdownDiffProvider {
         </div>`;
     }
 
-    const hasBodyChanges = bodyDiffHtml.includes("<ins") || bodyDiffHtml.includes("<del");
+    const hasDiffTag = (html: string): boolean => {
+      const lower = html.toLowerCase();
+      let pos = 0;
+      while (pos < lower.length) {
+        const lt = lower.indexOf("<", pos);
+        if (lt === -1) {
+          break;
+        }
+        if (
+          (lower.startsWith("<ins", lt) || lower.startsWith("<del", lt)) &&
+          lt + 4 < lower.length &&
+          /[\s>]/.test(lower[lt + 4])
+        ) {
+          const tagEnd = findOpeningTagEnd(html, lt);
+          if (tagEnd === -1) {
+            break;
+          }
+          const tagSlice = lower.slice(lt, tagEnd + 1);
+          if (
+            tagSlice.includes("diffins") ||
+            tagSlice.includes("diffdel") ||
+            tagSlice.includes("diffmod")
+          ) {
+            return true;
+          }
+          pos = tagEnd + 1;
+          continue;
+        }
+        if (lower.startsWith("<div", lt) && lt + 4 < lower.length && /[\s>]/.test(lower[lt + 4])) {
+          const tagEnd = findOpeningTagEnd(html, lt);
+          if (tagEnd === -1) {
+            break;
+          }
+          if (lower.slice(lt, tagEnd + 1).includes("image-diff-block")) {
+            return true;
+          }
+          pos = tagEnd + 1;
+          continue;
+        }
+        pos = lt + 1;
+      }
+      return false;
+    };
+
+    const hasBodyChanges = hasDiffTag(bodyDiffHtml);
     const hasDiff = hasFmChanges || hasBodyChanges;
 
     return { html: fmHtml + bodyDiffHtml, marpCss, marpJs, hasDiff };

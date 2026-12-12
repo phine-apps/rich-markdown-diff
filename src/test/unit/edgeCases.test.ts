@@ -542,5 +542,11 @@ describe("MarkdownDiffProvider - Edge Cases", () => {
         `Rejected wikilink should preserve surrounding emphasis parsing parity: ${invalidHtml}`,
       );
     });
+
+    it("should report hasDiff=false for unchanged documents containing literal <ins> or <del> HTML tags", () => {
+      const doc = "Keep <del>old phrasing</del> and <ins>new phrasing</ins> in prose.";
+      const res = provider.computeDiff(doc, doc);
+      assert.strictEqual(res.hasDiff, false, `Unchanged doc with literal <ins>/<del> must have hasDiff=false: ${res.html}`);
+    });
   });
 });
