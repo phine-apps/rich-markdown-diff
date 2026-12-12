@@ -183,7 +183,7 @@ export function resolveCssUrls(
   }
 
   return css.replace(
-    /url\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|((?:\\.|[^)'"\s])+))\s*\)/gi,
+    /url\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|((?:\\.|[^\\)'"\s])+))\s*\)/gi,
     (match, dqSrc, sqSrc, unquotedSrc) => {
       const src = dqSrc ?? sqSrc ?? unquotedSrc ?? "";
       const trimmed = typeof src === "string" ? src.trim() : "";
