@@ -117,6 +117,10 @@ export function getConflictResolverShellHtml(
           padding: 8px;
           background: var(--vscode-editor-background);
         }
+        .side-pane.side-base {
+          border-style: dashed;
+          opacity: 0.9;
+        }
         .side-label {
           font-size: 0.85em;
           font-weight: bold;
@@ -241,6 +245,20 @@ export function renderConflictBlocks(
         block.theirs,
         imageResolver,
       );
+      let basePaneHtml = "";
+      if (block.base !== undefined) {
+        const safeBaseLabel = escapeHtml(block.baseLabel || "Common Ancestor (Base)");
+        const { html: baseHtml } = diffProvider.computeDiff(
+          block.base,
+          block.base,
+          imageResolver,
+        );
+        basePaneHtml = `
+            <div class="side-pane side-base">
+              <div class="side-label">Base (${safeBaseLabel})</div>
+              <div class="pane-content">${baseHtml}</div>
+            </div>`;
+      }
 
       bodyContent += `
         <div class="conflict-container" data-conflict-id="${safeBlockId}">
@@ -260,7 +278,7 @@ export function renderConflictBlocks(
             <div class="side-pane side-mine">
               <div class="side-label">Mine (${safeMineLabel})</div>
               <div class="pane-content">${mineHtml}</div>
-            </div>
+            </div>${basePaneHtml}
             <div class="side-pane side-theirs">
               <div class="side-label">Theirs (${safeTheirsLabel})</div>
               <div class="pane-content">${theirsHtml}</div>
