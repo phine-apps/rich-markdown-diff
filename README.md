@@ -42,7 +42,8 @@ A professional VS Code extension for visual Markdown comparison. Compare rendere
 ## Usage
 
 ### 1. Compare Files
-Select two `.md` files in the Explorer, right-click, and select **Show Markdown Diff**.
+- **Multi-select**: Select two `.md` files in the Explorer, right-click, and choose **Show Markdown Diff**.
+- **Select & Compare**: Right-click a Markdown file and choose **Select for Markdown Diff**, then right-click a second Markdown file and choose **Compare with Selected (Markdown Diff)**.
 
 ### 2. Git & SCM
 - **Working Tree & Staged**: Click the **Show Markdown Diff** icon next to any modified Markdown file in the Source Control view.
@@ -65,7 +66,7 @@ The following default shortcuts are available when the visual diff panel is acti
 
 | Shortcut (Mac) | Shortcut (Windows/Linux) | Command | Description |
 | --- | --- | --- | --- |
-| `F7` / `Shift+F7` | `F7` / `Shift+F7` | Next / Previous Change | Jump to the next or previous diff highlight. |
+| `F7` / `Shift+F7` (or `Option+F5` / `Shift+Option+F5`) | `F7` / `Shift+F7` (or `Alt+F5` / `Shift+Alt+F5`) | Next / Previous Change | Jump to the next or previous diff highlight. |
 | `Option+F7` | `Alt+F7` | Toggle Inline View | Toggle between Side-by-Side and Inline diff layouts. |
 | `Option+F8` | `Alt+F8` | Toggle Fold Unchanged | Fold or unfold unchanged Markdown blocks. |
 | `Cmd+Shift+C` | `Ctrl+Shift+C` | Compare with Clipboard | Compare active Markdown document with clipboard content. |

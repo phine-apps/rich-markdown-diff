@@ -6,6 +6,7 @@ import {
   balanceDiffTags,
   checkIfAllContentIsWrapped,
   chunkedExecute,
+  cleanupCheckboxArtifacts,
   cleanupUnbalancedDiffTags,
   consolidateBlockDiffs,
   executeWithFullPipeline,
@@ -14,6 +15,7 @@ import {
   flattenDiffNesting,
   markGhostListItems,
   normalizeListContainerChanges,
+  normalizeMathBlockDiffs,
   refineBlockDiffs,
   repairHtmldiffSupBug,
   replaceBalancedTags,
@@ -776,6 +778,46 @@ describe("Structural Diff HTML Integrity", () => {
       // Normal whitespace diff inside <pre> must still be protected
       const preWhitespace = "<pre>a <ins>   </ins> b</pre>";
       assert.strictEqual(cleanupUnbalancedDiffTags(preWhitespace), preWhitespace);
+    });
+  });
+
+  describe("normalizeMathBlockDiffs & ReDoS regression guards", () => {
+    it("normalizes wrapped katex-block diffs for both double- and single-quoted class attributes", () => {
+      const doubleQuotedIns =
+        '<ins class="diffins"><p class="katex-block"><ins>E = mc^2</ins></p></ins>';
+      const doubleResult = normalizeMathBlockDiffs(doubleQuotedIns);
+      assert.strictEqual(
+        doubleResult,
+        '<ins class="diffins diff-block"><p class="katex-block">E = mc^2</p></ins>',
+      );
+
+      const singleQuotedDel =
+        "<del class='diffdel'><p class='katex-block'><del>a^2 + b^2</del></p></del>";
+      const singleResult = normalizeMathBlockDiffs(singleQuotedDel);
+      assert.strictEqual(
+        singleResult,
+        "<del class='diffdel diff-block'><p class='katex-block'>a^2 + b^2</p></del>",
+      );
+
+      // Must not match mismatched quotes
+      const mismatched =
+        '<ins class="diffins"><p class="katex-block\'>E = mc^2</p></ins>';
+      assert.strictEqual(normalizeMathBlockDiffs(mismatched), mismatched);
+    });
+
+    it("runs cleanupCheckboxArtifacts in linear time on adversarial repeated <input> inputs", () => {
+      const adversarial =
+        '<input class="task-list-item-checkbox" type="checkbox">'.repeat(3000) +
+        " ".repeat(3000) +
+        "<del>no-bracket</del>";
+      const t0 = performance.now();
+      const result = cleanupCheckboxArtifacts(adversarial);
+      const elapsed = performance.now() - t0;
+      assert.strictEqual(result, adversarial);
+      assert.ok(
+        elapsed < 1000,
+        `cleanupCheckboxArtifacts took ${elapsed.toFixed(1)}ms on adversarial payload (expected linear time < 1000ms)`,
+      );
     });
   });
 });
