@@ -831,6 +831,19 @@ p { position: sticky; top: 0; }
     const res = scopeMarpCss(pathological, "#left-pane .marpit");
     const elapsed = performance.now() - t0;
 
+    const hasAllowedGoogleFontsHost = (rule: string): boolean => {
+      const match = rule.match(/@import\s+(?:url\(\s*(['"]?)([^'")\s]+)\1\s*\)|(['"])([^'"]+)\3)/i);
+      const importUrl = match?.[2] ?? match?.[4];
+      if (!importUrl) {
+        return false;
+      }
+      try {
+        return new URL(importUrl).hostname === "fonts.googleapis.com";
+      } catch {
+        return false;
+      }
+    };
+
     assert.ok(
       elapsed < 1000,
       `scopeMarpCss took ${elapsed.toFixed(1)}ms on pathological @import payload (expected linear time < 1000ms)`,
@@ -841,7 +854,7 @@ p { position: sticky; top: 0; }
       "Untrusted @import rules must be stripped",
     );
     assert.strictEqual(
-      res.imports.some((r) => r.includes("fonts.googleapis.com")),
+      res.imports.some((r) => hasAllowedGoogleFontsHost(r)),
       true,
       "Trusted Google Fonts @import should remain allowed",
     );
