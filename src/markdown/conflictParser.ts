@@ -123,6 +123,18 @@ export function getConflictResolverShellHtml(
           margin-bottom: 6px;
           opacity: 0.8;
         }
+        .conflict-diff-preview ins,
+        .conflict-diff-preview .diffins {
+          background-color: var(--vscode-diffEditor-insertedTextBackground, rgba(46, 160, 67, 0.25));
+          text-decoration: none;
+          border-radius: 2px;
+        }
+        .conflict-diff-preview del,
+        .conflict-diff-preview .diffdel {
+          background-color: var(--vscode-diffEditor-removedTextBackground, rgba(248, 81, 73, 0.25));
+          text-decoration: line-through;
+          border-radius: 2px;
+        }
       </style>
     </head>
     <body>

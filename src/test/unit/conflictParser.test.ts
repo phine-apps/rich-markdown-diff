@@ -424,4 +424,10 @@ Theirs line 2
     conflict.choice = "theirs";
     assert.strictEqual(reconstructDocument(blocks), "Line 1\r\nTheirs\r\nLine 2");
   });
+
+  it("should include diff highlight CSS rules for ins and del in Conflict Resolver shell HTML", () => {
+    const shellHtml = getConflictResolverShellHtml("nonce-style-check");
+    assert.ok(shellHtml.includes(".conflict-diff-preview ins"), "Shell HTML should style inserted diff preview elements");
+    assert.ok(shellHtml.includes(".conflict-diff-preview del"), "Shell HTML should style deleted diff preview elements");
+  });
 });
