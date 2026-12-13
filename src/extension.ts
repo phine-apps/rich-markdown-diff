@@ -72,6 +72,21 @@ let lastCanShowRenderedDiff: boolean | undefined;
 let runtimeDiagnosticsChannel: vscode.OutputChannel | undefined;
 let recommendLinkAssistantTimeout: NodeJS.Timeout | undefined;
 
+const EDITABLE_QUICK_EDIT_SCHEMES = new Set([
+  "file",
+  "untitled",
+  "vscode-remote",
+]);
+
+/**
+ * Returns true if the given URI belongs to an editable document scheme supported by Quick Edit.
+ */
+export function isEditableQuickEditUri(
+  uri: vscode.Uri | undefined,
+): uri is vscode.Uri {
+  return Boolean(uri && EDITABLE_QUICK_EDIT_SCHEMES.has(uri.scheme));
+}
+
 function affectsDiffConfiguration(e: vscode.ConfigurationChangeEvent): boolean {
   return (
     e.affectsConfiguration("rich-markdown-diff.showGutterMarkers") ||
@@ -915,7 +930,7 @@ export function attachDiffWebviewMessageHandler(
         return;
       }
       const uri = currentState.modifiedUri ?? currentState.fallbackSourceUri;
-      if (!uri || (uri.scheme !== "file" && uri.scheme !== "untitled")) {
+      if (!isEditableQuickEditUri(uri)) {
         panel.webview.postMessage({ command: "quickEditDisabled" });
         vscode.window.showInformationMessage(
           l10n.t("Quick Edit is only available for editable files."),
@@ -979,7 +994,7 @@ export function attachDiffWebviewMessageHandler(
       const end = message.lineEnd;
       const newContent = message.newContent;
 
-      if (!uri || (uri.scheme !== "file" && uri.scheme !== "untitled")) {
+      if (!isEditableQuickEditUri(uri)) {
         panel.webview.postMessage({ command: "quickEditDisabled" });
         vscode.window.showInformationMessage(
           l10n.t("Quick Edit is only available for editable files."),
@@ -1340,9 +1355,11 @@ async function bindDiffPanel(
   };
 
   const syncFileWatchers = (watchUris: readonly vscode.Uri[]) => {
-    const fileUris = watchUris.filter((uri) => uri.scheme === "file");
+    const fileUris = watchUris.filter(
+      (uri) => uri.scheme === "file" || uri.scheme === "vscode-remote",
+    );
     const nextKey = fileUris
-      .map((uri) => uri.fsPath)
+      .map((uri) => uri.toString())
       .sort()
       .join("\0");
     if (nextKey === watchedFileKey) {
@@ -1352,11 +1369,15 @@ async function bindDiffPanel(
     watchedFileKey = nextKey;
 
     for (const uri of fileUris) {
-      const dirUri = vscode.Uri.file(path.dirname(uri.fsPath));
-      const pattern = new vscode.RelativePattern(
-        dirUri,
-        path.basename(uri.fsPath),
-      );
+      const dirUri =
+        uri.scheme === "file"
+          ? vscode.Uri.file(path.dirname(uri.fsPath))
+          : vscode.Uri.joinPath(uri, "..");
+      const fileName =
+        uri.scheme === "file"
+          ? path.basename(uri.fsPath)
+          : path.posix.basename(uri.path);
+      const pattern = new vscode.RelativePattern(dirUri, fileName);
       const watcher = vscode.workspace.createFileSystemWatcher(pattern);
       const onDiskChange = () => scheduleUpdate("document");
       fileWatcherDisposables.push(
@@ -1483,8 +1504,8 @@ async function bindDiffPanel(
       return;
     }
 
-    const watchedUris = currentState.watchUris.filter(
-      (uri) => uri.scheme === "file",
+    const watchedUris = currentState.watchUris.filter((uri) =>
+      isEditableQuickEditUri(uri),
     );
     if (
       watchedUris.some((uri) => uri.toString() === e.document.uri.toString())

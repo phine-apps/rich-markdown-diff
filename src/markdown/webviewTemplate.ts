@@ -180,7 +180,8 @@ export function getWebviewContent(
                 if (info) {
                     clearTimeout(tooltipTimeout);
                     const date = new Date(info.authorTime * 1000).toLocaleDateString();
-                    tooltip.innerHTML = \`<span class="blame-author">\${escapeHtmlInline(info.author)}</span><span class="blame-date">\${date}</span><span class="blame-msg">\${escapeHtmlInline(info.summary)}</span>\`;
+                    const shortHash = typeof info.hash === 'string' && info.hash.length > 0 ? info.hash.slice(0, 7) : '';
+                    tooltip.innerHTML = \`<span class="blame-author">\${escapeHtmlInline(info.author)}</span><span class="blame-date">\${date}</span>\${shortHash ? \`<span class="blame-hash">\${escapeHtmlInline(shortHash)}</span>\` : ''}<span class="blame-msg">\${escapeHtmlInline(info.summary)}</span>\`;
                     tooltip.style.display = 'block';
                     
                     const x = Math.max(8, Math.min(window.innerWidth - 300, e.clientX + 15));
@@ -1965,6 +1966,7 @@ export function getWebviewContent(
         }
         .blame-tooltip .blame-author { font-weight: 600; color: var(--vscode-textLink-foreground); }
         .blame-tooltip .blame-date { opacity: 0.7; margin-left: 8px; }
+        .blame-tooltip .blame-hash { font-family: var(--vscode-editor-font-family, monospace); opacity: 0.75; margin-left: 8px; }
         .blame-tooltip .blame-msg { margin-top: 4px; display: block; border-top: 1px solid rgba(127, 127, 127, 0.2); padding-top: 4px; }
 
         body.show-git-blame [data-line] {
