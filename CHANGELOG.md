@@ -2,22 +2,7 @@
 
 All notable changes to **Rich Markdown Diff** will be documented in this file.
 
-## [Unreleased]
-
-### Fixed & Hardened
-
-- **Structural Diff & Security**: Hardened DOM ID isolation, `sanitize-html` boundaries, HTML attribute parsing, list container diffs, `fixInvalidNesting` linear-time complexity, math block diff normalization, and polynomial regex elimination (`cleanupCheckboxArtifacts`, `isSafeCssImportRule`).
-- **MDX & Mermaid**: Fixed multi-line HTML comments and opening-line parsing in MDX blocks, preserved Mermaid chained edge nodes, quote/fence handling, and element-level diff accuracy.
-- **Visual Conflict Resolver**: Added `diff3` base section rendering, local image resolution (`localResourceRoots` + `imageResolver`), and preview diff highlight styling.
-- **Extension Host, Clipboard & Export**: Fixed clipboard comparison config sync and refresh, `deactivate()` timer/channel cleanup, `refreshComparisonStatus` forwarding, out-of-workspace resource roots, `openLink` query stripping, wikilink/image resolution, Inline-mode double-click routing, and HTML export edge cases.
-- **Localization**: Synchronized missing `package.nls*.json` and `l10n/bundle.l10n*.json` keys across English, Japanese, and Simplified Chinese.
-
-### Engineering & Testing
-
-- Added PR/push CI workflow (`.github/workflows/ci.yml`) running compile, lint, unit tests, and VS Code integration tests.
-- Added automated `l10n`/`package.nls` key synchronization unit tests, ReDoS regression guards, Conflict Editor & link integration tests, and Playwright Webview interactive behavior tests.
-
-## [1.7.0] - 2026-12-06
+## [1.7.0] - 2026-12-13
 
 ### Improved in 1.7.0
 
@@ -25,14 +10,22 @@ All notable changes to **Rich Markdown Diff** will be documented in this file.
 - **Scroll Sync**: Side-by-side panes now stay aligned using shared top-level block anchors, so long documents with large insertions or deletions scroll in step.
 - **Safe Link Navigation**: Links in the diff view now open safely, and Quick Edit no longer conflicts with double-click.
 - **Live Refresh**: The diff view now follows edits saved to disk and keeps its scroll position and view state across refreshes.
-- **Security & Hardening**: Further hardened Marp, Mermaid, MDX, HTML export, and CSS sanitization against malicious input, and improved performance on large documents.
+- **Security & Hardening**: Hardened DOM ID isolation, `sanitize-html` boundaries, HTML attribute parsing, list container diffs, linear-time `fixInvalidNesting`, math block diff normalization, polynomial regex elimination (`cleanupCheckboxArtifacts`, `isSafeCssImportRule`), and Marp/Mermaid/MDX/HTML export/CSS sanitization.
 
 ### Fixed in 1.7.0
 
 - **Diff Accuracy**: Preserved HTML nesting and word-separating whitespace in diffs, improved table diffs (headerless tables, mismatched columns, case-insensitive tags), and refined Mermaid element-level diffs.
+- **MDX & Mermaid**: Fixed multi-line HTML comments and opening-line parsing in MDX blocks, preserved Mermaid chained edge nodes, quote/fence handling, and element-level diff accuracy.
 - **Marp & Frontmatter**: Prevented script injection in Marp slides and fixed line offsets in documents with frontmatter.
-- **Conflict Resolver & Clipboard**: Improved conflict marker parsing and fixed webview message handling in clipboard comparisons.
+- **Visual Conflict Resolver**: Added `diff3` base section rendering, local image resolution (`localResourceRoots` + `imageResolver`), preview diff highlight styling, and improved conflict marker parsing.
+- **Extension Host, Clipboard & Export**: Fixed clipboard comparison config sync, webview message handling, and refresh; `deactivate()` timer/channel cleanup; `refreshComparisonStatus` forwarding; out-of-workspace resource roots; `openLink` query stripping; wikilink/image resolution; Inline-mode double-click routing; and HTML export edge cases.
 - **Two-File Diffs**: The Show Markdown Diff button now renders a diff of two files opened side by side (e.g. `code --diff a.md b.md`) instead of reporting that there are no changes. The button is no longer offered in a diff shown in the Markdown preview, where it could only report no changes.
+- **Localization**: Synchronized missing `package.nls*.json` and `l10n/bundle.l10n*.json` keys across English, Japanese, and Simplified Chinese.
+
+### Engineering & Testing in 1.7.0
+
+- Added PR/push CI workflow (`.github/workflows/ci.yml`) running compile, lint, unit tests, and VS Code integration tests.
+- Added automated `l10n`/`package.nls` key synchronization unit tests, ReDoS regression guards, Conflict Editor & link integration tests, and Playwright Webview interactive behavior tests.
 
 ## [1.6.0] - 2026-09-22
 

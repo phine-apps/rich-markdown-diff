@@ -1,6 +1,4 @@
 {
-  "rich-markdown-diff.displayName": "Rich Markdown Diff",
-  "rich-markdown-diff.description": "数式、Mermaid、Git連携を備えた、プロフェッショナルなMarkdown視覚差分ツールです。",
   "rich-markdown-diff.selectForCompare.title": "Markdown Diff のために選択",
   "rich-markdown-diff.compareWithSelected.title": "選択した項目と比較 (Markdown Diff)",
   "rich-markdown-diff.showRenderedDiff.title": "Markdown Diff を表示",

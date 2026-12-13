@@ -1654,9 +1654,7 @@ export function activate(context: vscode.ExtensionContext) {
               },
             );
           }
-          if (selection !== undefined) {
-            void context.globalState.update(recommendKey, true);
-          }
+          void context.globalState.update(recommendKey, true);
         });
     }, 5000);
   }
