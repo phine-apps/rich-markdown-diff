@@ -172,6 +172,44 @@ describe("Command Target Parsing", () => {
     assert.strictEqual(commandTarget?.targetUri.toString(), fileUri.toString());
     assert.strictEqual(commandTarget?.comparisonHint, "workingTree");
   });
+
+  it("should handle VS Code Git numeric resourceGroupType on untracked, workingTree, index, and merge resources without throwing", () => {
+    const untrackedTarget = getCommandTarget({
+      resourceUri: fileUri,
+      resourceGroupType: 3, // ResourceGroupType.Untracked
+      contextValue: "repository",
+      rightUri: fileUri,
+      command: {
+        title: "Open",
+        command: "vscode.open",
+        arguments: [fileUri, { override: undefined }, "example.md (Untracked)"],
+      },
+    });
+    assert.ok(untrackedTarget, "Expected untracked command target");
+    assert.strictEqual(untrackedTarget?.targetUri.toString(), fileUri.toString());
+    assert.strictEqual(untrackedTarget?.comparisonHint, "workingTree");
+
+    const workingTarget = getCommandTarget({
+      resourceUri: fileUri,
+      resourceGroupType: 2, // ResourceGroupType.WorkingTree
+      contextValue: "repository",
+    });
+    assert.strictEqual(workingTarget?.comparisonHint, "workingTree");
+
+    const indexTarget = getCommandTarget({
+      resourceUri: fileUri,
+      resourceGroupType: 1, // ResourceGroupType.Index
+      contextValue: "repository",
+    });
+    assert.strictEqual(indexTarget?.comparisonHint, "index");
+
+    const unknownNumericTarget = getCommandTarget({
+      resourceUri: fileUri,
+      resourceGroupType: 99,
+      contextValue: "repository",
+    });
+    assert.strictEqual(unknownNumericTarget?.comparisonHint, "auto");
+  });
 });
 
 describe("File Pair Comparison Detection", () => {
