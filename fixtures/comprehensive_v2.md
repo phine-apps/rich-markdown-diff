@@ -45,6 +45,16 @@ function farewell(name) {
 }
 ```
 
+## Tables
+
+| Feature           | Status | Notes              |
+| ----------------- | ------ | ------------------ |
+| Text diff         | ✅     | Granular word diff |
+| Code highlighting | ✅     | Updated in v2      |
+| Emoji support     | ✅     |                    |
+| Obsidian support  | ✅     |                    |
+| Table diff        | ✅     | Added row          |
+
 ## Links and Images
 
 [Visit GitHub](https://github.com)

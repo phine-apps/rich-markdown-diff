@@ -154,9 +154,12 @@ describe("Fixture Snapshot Tests", () => {
 
       const { html: diff } = provider.computeDiff(v1Content, v2Content);
 
-      // v2 has a "Notes" column added
+      // v2 has a "Notes" column added, a cell modified, and a row added
       assert.ok(diff.includes("<table"), "Should contain table");
       assert.ok(diff.includes("<th"), "Should contain table headers");
+      assert.ok(diff.includes("diff-col-ins"), "Should highlight added column");
+      assert.ok(diff.includes("Notes"), "Should include added Notes column");
+      assert.ok(diff.includes("Table diff"), "Should include added Table diff row");
     });
 
     it("should handle emoji rendering", () => {

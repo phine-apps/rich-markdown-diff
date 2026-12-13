@@ -2330,5 +2330,37 @@ title: "Doc 1"
       "scaleSlides should skip hidden panes in inline mode and clamp scale >= 0.05",
     );
   });
+
+  it("renders short commit hash inside blame tooltip markup and CSS", () => {
+    const provider = new MarkdownDiffProvider();
+    const html = provider.getWebviewContent(
+      "<p>Test</p>",
+      "",
+      "",
+      "",
+      "",
+      "Original",
+      "Modified",
+      "*",
+      {},
+      undefined,
+      undefined,
+      {
+        original: { lines: {} },
+        modified: { lines: {} },
+      },
+      true,
+      true,
+    );
+
+    assert.ok(
+      html.includes(".blame-tooltip .blame-hash"),
+      "Should include CSS rule for .blame-hash inside .blame-tooltip",
+    );
+    assert.ok(
+      html.includes("info.hash.slice(0, 7)") && html.includes('class="blame-hash"'),
+      "Should render shortened commit hash in blame tooltip",
+    );
+  });
 });
 

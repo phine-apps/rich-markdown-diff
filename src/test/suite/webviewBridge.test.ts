@@ -428,6 +428,106 @@ describe("Webview Bridge Integration Tests", () => {
         fileDisposable.dispose();
     });
 
+    it("should allow Quick Edit (requestBlockSource and applyEdit) for vscode-remote URIs and reject gitlens: URIs", async () => {
+        const { attachDiffWebviewMessageHandler, isEditableQuickEditUri } = require("../../extension");
+
+        const remoteUri = vscode.Uri.parse("vscode-remote://ssh-remote+devbox/workspace/README.md");
+        const gitlensUri = vscode.Uri.parse("gitlens://repo/README.md");
+        const untitledUri = vscode.Uri.parse("untitled:Untitled-1.md");
+
+        assert.strictEqual(isEditableQuickEditUri(tmpFile), true);
+        assert.strictEqual(isEditableQuickEditUri(untitledUri), true);
+        assert.strictEqual(isEditableQuickEditUri(remoteUri), true);
+        assert.strictEqual(isEditableQuickEditUri(gitlensUri), false);
+        assert.strictEqual(isEditableQuickEditUri(undefined), false);
+
+        let listener: ((msg: unknown) => Promise<void>) | undefined;
+        const postedMessages: unknown[] = [];
+        const mockPanel = {
+            webview: {
+                onDidReceiveMessage: (cb: (msg: unknown) => Promise<void>) => {
+                    listener = cb;
+                    return { dispose: () => {} };
+                },
+                postMessage: async (msg: unknown) => {
+                    postedMessages.push(msg);
+                    return true;
+                },
+            },
+        } as unknown as vscode.WebviewPanel;
+
+        const remoteLines = ["# Remote Heading", "Original remote body"];
+        const appliedEdits: vscode.WorkspaceEdit[] = [];
+        const originalOpenTextDocument = vscode.workspace.openTextDocument;
+        const originalApplyEdit = vscode.workspace.applyEdit;
+
+        const fakeRemoteDoc = {
+            uri: remoteUri,
+            version: 7,
+            lineCount: remoteLines.length,
+            lineAt: (line: number) => ({ text: remoteLines[line] }),
+            validatePosition: (pos: vscode.Position) => pos,
+        } as unknown as vscode.TextDocument;
+
+        const disposable = attachDiffWebviewMessageHandler(
+            mockPanel,
+            () => ({
+                modifiedUri: remoteUri,
+                leftLabel: "HEAD",
+                rightLabel: "Working Tree",
+                watchUris: [remoteUri],
+                modifiedImageBaseUri: remoteUri,
+                fallbackSourceUri: remoteUri,
+            }),
+        );
+
+        try {
+            (vscode.workspace as unknown as { openTextDocument: (uri: vscode.Uri) => Promise<vscode.TextDocument> }).openTextDocument =
+                async (uri: vscode.Uri) => {
+                    if (uri.toString() === remoteUri.toString()) {
+                        return fakeRemoteDoc;
+                    }
+                    return originalOpenTextDocument(uri);
+                };
+            (vscode.workspace as unknown as { applyEdit: (edit: vscode.WorkspaceEdit) => Promise<boolean> }).applyEdit =
+                async (edit: vscode.WorkspaceEdit) => {
+                    appliedEdits.push(edit);
+                    return true;
+                };
+
+            await listener!({ command: "requestBlockSource", requestId: 91, lineStart: 1, lineEnd: 2 });
+            assert.deepStrictEqual(postedMessages, [
+                {
+                    command: "receiveBlockSource",
+                    content: "Original remote body",
+                    documentVersion: 7,
+                    requestId: 91,
+                },
+            ]);
+
+            postedMessages.length = 0;
+            await listener!({
+                command: "applyEdit",
+                lineStart: 1,
+                lineEnd: 2,
+                newContent: "Updated remote body",
+                documentVersion: 7,
+            });
+            assert.deepStrictEqual(postedMessages, []);
+            assert.strictEqual(appliedEdits.length, 1, "applyEdit should dispatch WorkspaceEdit for vscode-remote URI");
+            const entries = appliedEdits[0].entries();
+            assert.strictEqual(entries.length, 1);
+            assert.strictEqual(entries[0][0].toString(), remoteUri.toString());
+            assert.strictEqual(entries[0][1][0].newText, "Updated remote body");
+        } finally {
+            (vscode.workspace as unknown as { openTextDocument: typeof originalOpenTextDocument }).openTextDocument =
+                originalOpenTextDocument;
+            (vscode.workspace as unknown as { applyEdit: typeof originalApplyEdit }).applyEdit =
+                originalApplyEdit;
+            disposable.dispose();
+        }
+    });
+
     it("should reject symlinks pointing outside root in isPathInsideRoot", () => {
         const { isPathInsideRoot } = require("../../extension");
         const baseDir = path.dirname(tmpFile.fsPath);
