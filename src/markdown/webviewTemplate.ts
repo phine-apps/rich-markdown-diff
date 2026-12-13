@@ -4545,7 +4545,7 @@ export function getWebviewContent(
         // Targeted cleanup for complex blocks (Alerts, Code, Quotes)
         // Usually called for Left Pane (Original) to hide blocks that contain ONLY 'new' content (INS).
         function hideEmptyContainers(pane, hiddenTagName) {
-             const complexSelectors = '.markdown-alert, pre, blockquote, .katex-block, .mermaid, .image-diff-block, h1, h2, h3, h4, h5, h6, p, dt, dd, hr';
+             const complexSelectors = '.markdown-alert, pre, blockquote, .katex-block, .mermaid, .image-diff-block, .obsidian-tag, .obsidian-embed, .wikilink, h1, h2, h3, h4, h5, h6, p, dt, dd, hr';
              const candidates = pane.querySelectorAll(complexSelectors);
              
              let hiddenCount = 0;
