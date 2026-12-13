@@ -1,8 +1,13 @@
 # Editor & SCM
 .vscode/
+.vscode-test/
 .github/
 .serena/
+.agents/
 .gitignore
+.dockerignore
+.npmrc
+**/.DS_Store
 
 # Source & Tests
 src/
@@ -12,10 +17,12 @@ fixtures/
 node_modules/
 package-lock.json
 pnpm-lock.yaml
+pnpm-workspace.yaml
 bun.lock
 tsconfig.json
 eslint.config.mjs
 esbuild.js
+renovate.json
 
 # Docker & Visual Regression Testing
 Dockerfile.vrt
@@ -23,6 +30,7 @@ docker-compose.yml
 playwright.config.ts
 
 # Documentation (Internal)
+AGENTS.md
 CONTRIBUTING.md
 DEVELOPMENT.md
 PUBLISHING.md
@@ -33,8 +41,9 @@ PUBLISHING.md
 tmp-*
 
 # Assets
-# Exclude heavy GIFs (served from GitHub), keep other images (icon.png)
+# Exclude heavy GIFs (served from GitHub) and fixture-only images, keep icon.png
 images/*.gif
+images/slide_bg.png
 
 # Development & Test Artifacts
 .gemini/
@@ -44,10 +53,6 @@ latest-report/
 scratch/
 playwright-report/
 test-results/
-Dockerfile.vrt
-docker-compose.yml
-pnpm-lock.yaml
-playwright.config.ts
 
 # Bundled Extension Inclusion
 # esbuild bundles everything into out/extension.js

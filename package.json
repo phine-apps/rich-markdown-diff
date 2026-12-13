@@ -30,9 +30,7 @@
     "vscode": "^1.80.0"
   },
   "categories": [
-    "Formatters",
-    "Visualization",
-    "SCM Providers"
+    "Visualization"
   ],
   "activationEvents": [
     "onLanguage:markdown",
@@ -223,7 +221,6 @@
         },
         {
           "command": "rich-markdown-diff.showRenderedDiff",
-          "title": "%rich-markdown-diff.showRenderedDiff.title%",
           "group": "modification",
           "when": "resourceLangId == markdown && listMultiSelection"
         }
@@ -352,7 +349,7 @@
     "test:unit": "pnpm run compile && mocha ./out/test/unit/**/*.test.js",
     "package": "pnpm exec vsce package --no-dependencies",
     "publish:vsce": "pnpm exec vsce publish --no-dependencies",
-    "publish:ovsx": "pnpm exec ovsx publish",
+    "publish:ovsx": "pnpm exec ovsx publish --no-dependencies",
     "test:visual": "pnpm exec playwright test",
     "test:visual:docker": "docker compose run --rm --service-ports playwright sh -c \"pnpm install --store-dir /pnpm-store && pnpm exec playwright test\"",
     "test:visual:update": "docker compose run --rm --service-ports playwright sh -c \"pnpm install --store-dir /pnpm-store && pnpm exec playwright test --update-snapshots\""

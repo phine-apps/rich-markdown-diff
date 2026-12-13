@@ -1,6 +1,4 @@
 {
-  "rich-markdown-diff.displayName": "Rich Markdown Diff",
-  "rich-markdown-diff.description": "Professional visual Markdown diff with Math, Mermaid, and Git integration for better document reviews.",
   "rich-markdown-diff.selectForCompare.title": "Select for Markdown Diff",
   "rich-markdown-diff.compareWithSelected.title": "Compare with Selected (Markdown Diff)",
   "rich-markdown-diff.showRenderedDiff.title": "Show Markdown Diff",

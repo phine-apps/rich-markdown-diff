@@ -40,7 +40,7 @@ jobs:
             ${{ runner.os }}-pnpm-store-
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Lint
         run: pnpm run lint
@@ -57,7 +57,7 @@ jobs:
 
       - name: Publish to OpenVSX
         if: success() && startsWith(github.ref, 'refs/tags/') && env.OVSX_PAT != ''
-        run: pnpm run publish:ovsx
+        run: pnpm exec ovsx publish *.vsix
 
       - name: Create Release
         uses: softprops/action-gh-release@v3

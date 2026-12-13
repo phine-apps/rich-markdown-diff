@@ -14,7 +14,7 @@ A professional VS Code extension for visual Markdown comparison. Compare rendere
 - **Interactive Image Diff**: Compare visual changes in images using "Swipe" and "Onion Skin" comparison modes.
 - **Quick Edit**: Modify image paths and frontmatter metadata directly within the preview panels.
 - **Clipboard Compare**: Instantly compare any active Markdown file against your clipboard contents.
-- **HTML Export**: Save the entire diff view as a standalone HTML file. It preserves custom styles and client-side interactions, making it perfect for offline sharing and peer reviews in standard web browsers.
+- **HTML Export**: Save the entire diff view as a standalone HTML file with embedded local images, custom styles, and client-side interactions for easy sharing and peer reviews in standard web browsers (Mermaid, Highlight.js, and KaTeX fonts load from CDN).
 
 ## Supported Extensions
 
@@ -47,7 +47,7 @@ A professional VS Code extension for visual Markdown comparison. Compare rendere
 
 ### 2. Git & SCM
 - **Working Tree & Staged**: Click the **Show Markdown Diff** icon next to any modified Markdown file in the Source Control view.
-- **Committed Revisions**: When viewing committed file diffs from Git history or the Git Graph, click the **Show Markdown Diff** icon in the editor title bar or right-click inside the diff editor and choose **Show Rich Markdown Diff**.
+- **Committed Revisions**: When viewing committed file diffs from Git history or the Git Graph, click the **Show Markdown Diff** icon in the editor title bar or right-click inside the diff editor and choose **Show Markdown Diff**.
 
 ![SCM Diff](https://raw.githubusercontent.com/phine-apps/rich-markdown-diff/main/images/scm-diff.gif)
 
@@ -58,18 +58,18 @@ Right-click in any Markdown editor and choose **Compare with Clipboard** (or pre
 Right-click any Markdown file containing Git conflict markers, choose **Open With...**, and select **Markdown Visual Conflict Resolver**. Click **Accept Mine**, **Accept Theirs**, or **Accept Both** on any conflict block to resolve it directly.
 
 ### 5. Export to HTML
-Click the **Export to HTML** icon in the diff view toolbar, or run **Export Rendered Diff to HTML** from the Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`) to generate a standalone HTML document.
+Click the **Export Diff to HTML** icon in the diff view toolbar, or run **Markdown Diff: Export Diff to HTML** from the Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`) to generate a standalone HTML document.
 
 ## Keyboard Shortcuts
 
-The following default shortcuts are available when the visual diff panel is active:
+The following default shortcuts are available (`Compare with Clipboard` is active in a Markdown editor; all other shortcuts are active in the visual diff panel):
 
 | Shortcut (Mac) | Shortcut (Windows/Linux) | Command | Description |
 | --- | --- | --- | --- |
 | `F7` / `Shift+F7` (or `Option+F5` / `Shift+Option+F5`) | `F7` / `Shift+F7` (or `Alt+F5` / `Shift+Alt+F5`) | Next / Previous Change | Jump to the next or previous diff highlight. |
-| `Option+F7` | `Alt+F7` | Toggle Inline View | Toggle between Side-by-Side and Inline diff layouts. |
-| `Option+F8` | `Alt+F8` | Toggle Fold Unchanged | Fold or unfold unchanged Markdown blocks. |
-| `Cmd+Shift+C` | `Ctrl+Shift+C` | Compare with Clipboard | Compare active Markdown document with clipboard content. |
+| `Option+F7` | `Alt+F7` | Toggle Inline/Side-by-Side | Toggle between Side-by-Side and Inline diff layouts. |
+| `Option+F8` | `Alt+F8` | Toggle Context Folding | Fold or unfold unchanged Markdown blocks. |
+| `Cmd+Shift+C` | `Ctrl+Shift+C` | Compare with Clipboard | Compare active Markdown document with clipboard content (in a Markdown editor). |
 
 ## Technical Details
 
