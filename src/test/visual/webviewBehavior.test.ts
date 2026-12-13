@@ -708,4 +708,75 @@ test.describe("Webview Interactive Behavior", () => {
     expect(typeof resolveMsg.blockId).toBe("string");
     expect(pageErrors).toEqual([]);
   });
+
+  test("hides empty Obsidian tag/embed/wikilink ghost wrappers in Split View and restores them in Inline mode", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    const oldMd = [
+      "## 9. Obsidian",
+      "",
+      "- #テスト",
+      "- ![[sample_after.md]]",
+      "",
+      "Keep partial #keep-v1 and inline #gone end.",
+    ].join("\n");
+    const newMd = [
+      "## 9. Wikilinks",
+      "",
+      "- [[sample_before.md]]",
+      "- [[sample_before.md|サンプルビフォー]]",
+      "",
+      "Keep partial #keep and inline end.",
+    ].join("\n");
+
+    const html = buildInteractiveTestHtml(provider, oldMd, newMd);
+    await page.setContent(html, { waitUntil: "domcontentloaded" });
+    await waitForWebviewReady(page);
+
+    const rightTag = page.locator("#right-content li .obsidian-tag").first();
+    const rightEmbed = page.locator("#right-content li .obsidian-embed").first();
+    const leftWikilink = page.locator("#left-content li .wikilink").first();
+    const rightWikilink = page.locator("#right-content li .wikilink").first();
+    const rightPartialTag = page.locator("#right-content p .obsidian-tag", { hasText: "#keep" });
+    const rightDeletedInlineTag = page.locator("#right-content p .obsidian-tag", { hasText: "#gone" });
+
+    // Split View: deleted-only shells on right and inserted-only shells on left are hidden
+    await expect(rightTag).toHaveClass(/ghost-hidden/);
+    await expect(rightTag).toBeHidden();
+    await expect(rightEmbed).toHaveClass(/ghost-hidden/);
+    await expect(rightEmbed).toBeHidden();
+    await expect(leftWikilink).toHaveClass(/ghost-hidden/);
+    await expect(leftWikilink).toBeHidden();
+    await expect(rightDeletedInlineTag).toHaveClass(/ghost-hidden/);
+    await expect(rightDeletedInlineTag).toBeHidden();
+
+    // Valid surviving & partially-edited items remain visible
+    await expect(rightWikilink).toBeVisible();
+    await expect(rightPartialTag).not.toHaveClass(/ghost-hidden/);
+    await expect(rightPartialTag).toBeVisible();
+
+    // Toggle to Inline mode: resetGhosts() restores everything
+    await page.evaluate(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { command: "toggleInline" } }));
+    });
+    await expect(page.locator("body")).toHaveClass(/inline-mode/);
+    await expect(rightTag).not.toHaveClass(/ghost-hidden/);
+    await expect(rightTag).toBeVisible();
+    await expect(rightEmbed).not.toHaveClass(/ghost-hidden/);
+    await expect(rightEmbed).toBeVisible();
+
+    // Toggle back to Split View: cleanupGhosts() hides the empty shells again
+    await page.evaluate(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { command: "toggleInline" } }));
+    });
+    await expect(page.locator("body")).not.toHaveClass(/inline-mode/);
+    await expect(rightTag).toHaveClass(/ghost-hidden/);
+    await expect(rightTag).toBeHidden();
+    await expect(rightEmbed).toHaveClass(/ghost-hidden/);
+    await expect(rightEmbed).toBeHidden();
+    expect(pageErrors).toEqual([]);
+  });
 });

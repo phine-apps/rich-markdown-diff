@@ -1726,6 +1726,10 @@ describe("MarkdownDiffProvider", () => {
       webviewContent.includes("hideEmptyContainers(rightContent, 'DEL')"),
       "hideEmptyContainers should also be called for the right pane",
     );
+    assert.ok(
+      webviewContent.includes(".obsidian-tag, .obsidian-embed, .wikilink"),
+      "hideEmptyContainers should include Obsidian tags, embeds, and wikilinks",
+    );
   });
 
   it("should mark purely-inserted list items so the left pane hides the ghost bullet", () => {

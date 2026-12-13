@@ -2027,8 +2027,10 @@ export function activate(context: vscode.ExtensionContext) {
     if (
       args &&
       args.length === 2 &&
+      args[0] instanceof vscode.Uri &&
       Array.isArray(args[1]) &&
-      args[1].length === 2
+      args[1].length === 2 &&
+      args[1].every((item): item is vscode.Uri => item instanceof vscode.Uri)
     ) {
       const selectedUris = args[1] as vscode.Uri[];
       const clickedUri = args[0] as vscode.Uri;

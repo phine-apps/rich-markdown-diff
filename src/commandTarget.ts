@@ -41,7 +41,7 @@ export interface CommandResourceLike {
   modifiedUri?: vscode.Uri;
   command?: vscode.Command;
   contextValue?: string;
-  resourceGroupType?: string;
+  resourceGroupType?: string | number;
   resourceGroup?: {
     contextValue?: string;
     id?: string;
@@ -176,10 +176,10 @@ function extractComparisonUris(resource: CommandResourceLike): {
 }
 
 function includesAnyMarker(
-  value: string | undefined,
+  value: unknown,
   markers: readonly string[],
 ) {
-  if (!value) {
+  if (typeof value !== "string" || value.length === 0) {
     return false;
   }
 
@@ -195,6 +195,15 @@ function inferComparisonHint(
   const fromUris = getComparisonHintFromUris(originalUri, modifiedUri);
   if (fromUris !== "auto") {
     return fromUris;
+  }
+
+  // VS Code's built-in Git extension sets numeric ResourceGroupType values:
+  // 0 = Merge, 1 = Index, 2 = WorkingTree, 3 = Untracked.
+  if (resource.resourceGroupType === 1) {
+    return "index";
+  }
+  if (resource.resourceGroupType === 2 || resource.resourceGroupType === 3) {
+    return "workingTree";
   }
 
   const contextCandidates = [
